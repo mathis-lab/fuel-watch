@@ -1,0 +1,56 @@
+# Évals de l'agent (app/src/evals/) : Job lancé par le workflow agent sur chaque PR, HORS de
+# kustomization.yaml (one-shot). Le workflow remplit le nom (agent-evals-pr<N>), l'image de la PR
+# (sha-<commit>) et l'env, copié du Deployment de la PR : on évalue le code ET la config proposés.
+#
+# Label app.kubernetes.io/name: agent : le pod hérite des règles réseau de l'agent (CNP agent ici,
+# entrées de mcp-fuel et de legidata-mcp), sans règle de plus. Le Service agent ne sélectionne que
+# component: server, ce pod ne reçoit donc aucune question de la home.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: agent-evals
+  labels:
+    app.kubernetes.io/name: agent
+    app.kubernetes.io/component: evals
+    app.kubernetes.io/part-of: portfolio
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1500
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent
+        app.kubernetes.io/component: evals
+        app.kubernetes.io/part-of: portfolio
+    spec:
+      # Même priorité que le reste du ns : sans elle (0), le premier CronJob Fuel Watch qui manque de
+      # mémoire préempte le pod au milieu des évals (vu sur le 1er run). À priorité égale, c'est le
+      # CronJob qui attend la fin des évals (~5 min).
+      priorityClassName: systems-important
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: ghcr-pull
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: evals
+          image: ghcr.io/mathis-lab/portfolio-agent # remplacé par le workflow
+          command: [node, agent/dist/evals/run.js]
+          env: [] # remplacé par le workflow (env du Deployment + EVAL_RUNS)
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

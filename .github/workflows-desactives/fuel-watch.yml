@@ -1,0 +1,170 @@
+# CI/CD de Fuel Watch (systems/fuel-watch/).
+#
+#   check   : ruff, mypy, pytest et `dbt build` (deux fois : complet puis incrémental) sur un
+#             service Postgres 18 avec un jeu de test ; Prettier sur les manifests et la doc
+#   image   : ghcr.io/mathis-lab/portfolio-fuel-watch:latest | :sha-<commit> (poussée sur main)
+#   diff    : PR → `kubectl diff -k systems/fuel-watch` contre le cluster (lecture seule)
+#   deploy  : main → `kubectl apply -k systems/fuel-watch` avec l'image sha-<commit>. Le merge
+#             de la PR (après lecture de son `kubectl diff`) vaut validation (règle n°1 du repo talos)
+#
+# Accès cluster : .github/actions/tailnet-kubectl (identité fédérée Tailscale, tag:ci,
+# droits bornés au ns portfolio). Mise en place : systems/README.md § CI.
+name: fuel-watch
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - systems/fuel-watch/**
+      - .github/workflows/fuel-watch.yml
+      - .github/actions/tailnet-kubectl/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Une PR annule son run précédent ; main ne s'annule jamais (un deploy ne s'interrompt pas).
+concurrency:
+  group: fuel-watch-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_USER: fuelwatch
+          POSTGRES_PASSWORD: fuelwatch
+          POSTGRES_DB: fuelwatch
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fuelwatch"
+          --health-interval 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: systems/fuel-watch/app
+    env:
+      FUELWATCH_DATABASE_URL: postgresql://fuelwatch:fuelwatch@localhost:5432/fuelwatch
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: uv
+        run: pipx install uv==0.11.32
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+      # Jeu de test aux dates d'aujourd'hui (les marts lisent des fenêtres glissantes) + un
+      # fichier ancien (millièmes, dates ISO), puis dbt complet puis incrémental.
+      - run: uv run python dbt/ci/fixture.py "$RUNNER_TEMP/fixture.xml"
+      - run: uv run fuelwatch charger "$RUNNER_TEMP/fixture.xml"
+      - run: uv run fuelwatch charger tests/fixtures/annee-2007.xml
+      - run: uv run fuelwatch dbt build
+      - run: uv run fuelwatch dbt build
+      - name: manifests et doc (Prettier, même version que le reste du repo)
+        working-directory: .
+        run: npx --yes prettier@3.9.10 --check systems/fuel-watch .github/workflows/fuel-watch.yml
+
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - uses: docker/login-action@v4.6.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/portfolio-fuel-watch
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: systems/fuel-watch/app
+          platforms: linux/amd64
+          push: ${{ github.repository == 'mathis-lab/fuel-watch' && (github.event_name != 'pull_request') }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=fuel-watch
+          cache-to: type=gha,mode=max,scope=fuel-watch
+
+  # Aperçu de ce qu'un merge changerait dans le cluster (server-side dry-run, rien n'est écrit).
+  diff:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Tant que l'identité fédérée Tailscale n'est pas configurée (systems/README.md § CI),
+      # le diff est sauté avec un avertissement plutôt que de mettre la PR en échec.
+      - id: ts
+        name: accès tailnet configuré ?
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        run: |
+          if [ -n "$TS_OAUTH_CLIENT_ID" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::secrets TS_OAUTH_CLIENT_ID / TS_AUDIENCE absents : kubectl diff sauté"; fi
+      - uses: actions/checkout@v7.0.1
+        if: steps.ts.outputs.ready == 'true'
+      - uses: ./.github/actions/tailnet-kubectl
+        if: steps.ts.outputs.ready == 'true'
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      - name: kubectl diff
+        if: steps.ts.outputs.ready == 'true'
+        run: |
+          set +e
+          kubectl diff -k systems/fuel-watch | tee "$RUNNER_TEMP/diff.txt"
+          rc=${PIPESTATUS[0]}
+          { echo '### `kubectl diff -k systems/fuel-watch`'; echo '```diff'; cat "$RUNNER_TEMP/diff.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 0 = aucun écart, 1 = écarts (normal sur une PR), >1 = erreur
+          [ "$rc" -le 1 ]
+
+  deploy:
+    needs: image
+    # Copie publique : le déploiement ne tourne que depuis le dépôt privé.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'mathis-lab/fuel-watch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-fuel-watch
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/tailnet-kubectl
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      # Image du commit déployé (même tag que le job image : sha-<7 caractères>)
+      - name: tag de l'image
+        run: |
+          sed -i "s/newTag: latest/newTag: sha-${GITHUB_SHA::7}/" systems/fuel-watch/kustomization.yaml
+          grep -n newTag systems/fuel-watch/kustomization.yaml
+      - name: kubectl diff
+        run: kubectl diff -k systems/fuel-watch || [ $? -eq 1 ]
+      - name: kubectl apply
+        run: kubectl apply -k systems/fuel-watch
+      - name: vérifier
+        run: kubectl wait cluster.postgresql.cnpg.io/fuel-pg --for=condition=Ready --timeout=10m

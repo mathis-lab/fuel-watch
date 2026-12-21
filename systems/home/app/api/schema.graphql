@@ -1,0 +1,373 @@
+# Schéma de l'API de la home : source de vérité. Les types TypeScript des resolvers
+# (src/__generated__/) et du front (../web/src/gql/) en sont générés : `npm run codegen`.
+
+"""
+Domaine de compétence que met en avant un projet.
+"""
+enum Skill {
+  DATA
+  INFRA
+  DEV
+  IA
+  PRODUCT
+}
+
+"""
+Où en est un projet.
+"""
+enum ProjectStatus {
+  "Tourne et se montre."
+  EN_LIGNE
+  "Le code avance, une partie tourne déjà."
+  EN_CONSTRUCTION
+  "Au plan, pas encore commencé."
+  PREVU
+}
+
+type SkillLevel {
+  skill: Skill!
+  "Poids du domaine dans le projet, de 1 à 3."
+  level: Int!
+}
+
+type Link {
+  label: String!
+  url: String!
+}
+
+type Project {
+  slug: ID!
+  name: String!
+  "Une phrase : ce que le projet montre."
+  tagline: String!
+  pitch: String!
+  status: ProjectStatus!
+  "Domaines mis en avant, du plus fort au plus faible."
+  skills: [SkillLevel!]!
+  stack: [String!]!
+  "Ce qu'on voit en vrai quand le projet tourne."
+  highlights: [String!]!
+  links: [Link!]!
+}
+
+type Profile {
+  name: String!
+  headline: String!
+  summary: String!
+  "Profils publics (GitHub, LinkedIn)."
+  links: [Link!]!
+}
+
+# --- Fuel Watch ---------------------------------------------------------------------------
+# Lu dans les marts de la base Fuel Watch (systems/fuel-watch), rôle en lecture seule.
+# Dates en texte ISO : jour `AAAA-MM-JJ`, instant `AAAA-MM-JJTHH:MM:SSZ`.
+
+"Carburant publié par l'open data prix-carburants."
+enum Fuel {
+  GAZOLE
+  SP95
+  SP98
+  E10
+  E85
+  GPLC
+}
+
+"Fraîcheur du pipeline : chiffres live de la carte Fuel Watch."
+type FuelStatus {
+  "Dernier flux instantané chargé (toutes les 10 min)."
+  lastSnapshotAt: String
+  "Dernier changement de prix publié."
+  lastPriceAt: String
+  "Stations ayant un prix en vigueur (moins de 7 jours)."
+  activeStations: Int!
+  "Prix en vigueur, tous carburants."
+  currentPrices: Int!
+  "Premier jour de l'historique."
+  firstDay: String
+  "Changements de prix en base depuis 2007 (estimation)."
+  historicalPrices: Float!
+}
+
+"Prix médian national d'un carburant, maintenant et il y a 7 jours."
+type FuelNational {
+  fuel: Fuel!
+  median: Float
+  weekAgoMedian: Float
+  stations: Int!
+}
+
+"Prix d'un jour dans une zone (France ou département)."
+type FuelDay {
+  day: String!
+  median: Float!
+  mean: Float!
+  "Décile 1 : 10 % des stations sont moins chères."
+  d1: Float!
+  "Décile 9 : 10 % des stations sont plus chères."
+  d9: Float!
+  stations: Int!
+}
+
+"Prix en vigueur d'un carburant dans une station."
+type StationPrice {
+  stationId: ID!
+  city: String
+  latitude: Float
+  longitude: Float
+  "autoroute | route"
+  roadType: String
+  fuel: Fuel!
+  price: Float!
+  updatedAt: String!
+  outOfStock: Boolean!
+  "Médiane des stations à moins de 10 km, et l'écart à elle (négatif = moins cher)."
+  localMedian: Float
+  localGap: Float
+  nationalGap: Float
+  "Distance au point demandé, quand il y en a un."
+  distanceKm: Float
+}
+
+"Point d'une carte : le minimum pour dessiner une station."
+type MapPoint {
+  stationId: ID!
+  latitude: Float!
+  longitude: Float!
+  price: Float!
+  nationalGap: Float
+}
+
+type FuelPoint {
+  day: String!
+  price: Float!
+}
+
+type Station {
+  id: ID!
+  address: String
+  city: String
+  postcode: String
+  department: String
+  latitude: Float
+  longitude: Float
+  roadType: String
+  services: [String!]!
+  open24h: Boolean
+  prices: [StationPrice!]!
+  "Prix en vigueur chaque jour (3 ans au plus), du plus ancien au plus récent."
+  history(fuel: Fuel!, days: Int = 90): [FuelPoint!]!
+}
+
+type FuelWatch {
+  status: FuelStatus!
+  national: [FuelNational!]!
+  "Série quotidienne d'une zone : `FR` ou un code de département (`01`, `2A`…)."
+  trend(fuel: Fuel!, zone: String = "FR", days: Int = 90): [FuelDay!]!
+  "Stations les moins chères autour d'un point (hors ruptures), au plus 50."
+  cheapestNear(
+    latitude: Float!
+    longitude: Float!
+    fuel: Fuel!
+    radiusKm: Float = 10
+    limit: Int = 10
+  ): [StationPrice!]!
+  "Stations d'un rectangle de carte ; au-delà de `limit` (3000 au plus), un échantillon."
+  map(
+    fuel: Fuel!
+    south: Float!
+    west: Float!
+    north: Float!
+    east: Float!
+    limit: Int = 3000
+  ): [MapPoint!]!
+  station(id: ID!): Station
+  "Dernière prévision J+1..J+7 du prix médian national ; null tant qu'aucune n'est publiée."
+  forecast(fuel: Fuel!): FuelForecast
+}
+
+# --- Prévision (systems/fuel-forecast) ---------------------------------------------------
+# Calculée chaque matin par le CronJob fuel-forecast-quotidien et écrite dans le schéma
+# forecast : la home lit ce qui est publié, elle ne fait pas tourner le modèle.
+
+"Prévision J+1..J+7 d'un carburant depuis le dernier jour complet."
+type FuelForecast {
+  fuel: Fuel!
+  "Dernier jour connu (horizon 1 = le lendemain)."
+  origin: String!
+  "Modèle servi pour ce carburant : `lightgbm`, ou `naif` (prix du jour reconduit) quand il gagne au backtest."
+  model: String!
+  "Version du modèle dans le registre MLflow."
+  version: String!
+  points: [ForecastPoint!]!
+  "Backtest de la version servie, sur l'année écoulée."
+  backtest: [ForecastBacktest!]!
+}
+
+type ForecastPoint {
+  horizon: Int!
+  day: String!
+  "Prévision servie, et bornes de l'intervalle à 80 % (erreurs du backtest)."
+  value: Float!
+  p10: Float!
+  p90: Float!
+  "Prévision du modèle naïf : le prix du jour d'origine."
+  naive: Float!
+}
+
+"Erreur absolue moyenne (€/l) au backtest, pour un horizon."
+type ForecastBacktest {
+  horizon: Int!
+  samples: Int!
+  "LightGBM, qu'il soit servi ou non."
+  lightgbmMae: Float!
+  naiveMae: Float!
+}
+
+# --- Legidata -----------------------------------------------------------------------------
+# Lu sur l'API de Legidata (repo mathis-lab/legidata-opendata, ns legidata) : /api/stats et /api/imports,
+# eux-mêmes lus dans ses marts. Mis en cache 10 min côté home : la base change une fois par nuit.
+
+"Nombre de dossiers législatifs dans un statut (promulgué, en cours, caduc…)."
+type LegidataStatus {
+  status: String!
+  count: Int!
+}
+
+"Amendements déposés une année dans une assemblée."
+type LegidataYear {
+  year: Int!
+  "AN | Sénat"
+  chamber: String!
+  count: Int!
+  adopted: Int!
+}
+
+"Dernier chargement réussi d'une source officielle (an, senat-ameli, dila-legi…)."
+type LegidataImport {
+  source: String!
+  "Instant ISO `AAAA-MM-JJTHH:MM:SSZ`, null si jamais chargée."
+  lastSuccessAt: String
+  failedRuns: Int!
+}
+
+"Chiffres live de Legidata."
+type Legidata {
+  "Dossiers législatifs, AN et Sénat fusionnés."
+  dossiers: Int!
+  "Lois publiées au Journal officiel."
+  laws: Int!
+  amendments: Int!
+  "Dossiers par statut, du plus au moins fréquent."
+  statuses: [LegidataStatus!]!
+  "Amendements par année de dépôt et assemblée, de la plus ancienne à la plus récente."
+  amendmentsByYear: [LegidataYear!]!
+  imports: [LegidataImport!]!
+}
+
+type Query {
+  profile: Profile!
+  "Projets dans l'ordre de la home ; `skill` ne garde que ceux qui mettent ce domaine en avant."
+  projects(skill: Skill): [Project!]!
+  project(slug: ID!): Project
+  "Dashboard Fuel Watch ; null quand la base n'est pas branchée (Secret absent)."
+  fuelWatch: FuelWatch
+  "Chiffres live de Legidata ; null quand son API n'est pas configurée (LEGIDATA_API_URL)."
+  legidata: Legidata
+  "Agent conversationnel ; null quand il n'est pas branché (AGENT_URL)."
+  agent: Agent
+}
+
+# --- Agent ---------------------------------------------------------------------------------
+# Service systems/agent : boucle d'agent sur l'API Claude, outils des serveurs MCP de Legidata
+# et de Fuel Watch. La home relaie ses événements (SSE) en subscription GraphQL.
+
+type Agent {
+  "Le service répond et a sa clé API : le chat peut poser des questions."
+  available: Boolean!
+  "Modèle Claude utilisé."
+  model: String
+}
+
+enum ChatRole {
+  USER
+  ASSISTANT
+}
+
+"Échange précédent de la conversation : le client garde l'historique, l'agent ne garde rien."
+input ChatTurnInput {
+  role: ChatRole!
+  text: String!
+}
+
+"Un morceau de la réponse, à mettre bout à bout."
+type AgentText {
+  delta: String!
+}
+
+"Un outil MCP appelé par l'agent."
+type AgentToolCall {
+  id: ID!
+  name: String!
+  "Arguments de l'appel, en JSON."
+  input: String!
+}
+
+"Résultat d'un outil MCP (tronqué à 4 000 caractères)."
+type AgentToolResult {
+  id: ID!
+  name: String!
+  isError: Boolean!
+  content: String!
+}
+
+"Les outils d'un serveur MCP sont indisponibles pour cette question."
+type AgentWarning {
+  message: String!
+}
+
+"""
+Pourquoi la réponse s'est arrêtée : END_TURN quand elle est complète, un plafond sinon.
+"""
+enum AgentStopReason {
+  END_TURN
+  MAX_STEPS
+  QUESTION_BUDGET
+  MAX_TOKENS
+  REFUSAL
+  ABORTED
+  OTHER
+}
+
+"Fin de la réponse : raison, coût et tokens."
+type AgentDone {
+  stopReason: AgentStopReason!
+  model: String!
+  "Appels au modèle, boucle d'outils comprise."
+  steps: Int!
+  inputTokens: Int!
+  outputTokens: Int!
+  cacheReadTokens: Int!
+  cacheWriteTokens: Int!
+  "Coût de la question en dollars (grille publique de l'API Claude)."
+  costUsd: Float!
+}
+
+"L'agent n'a pas pu répondre (ou plus de question possible pour l'instant)."
+type AgentError {
+  message: String!
+  "Réessayer plus tard a un sens (budget, limite de débit, panne passagère)."
+  retryable: Boolean!
+}
+
+union AgentEvent =
+  | AgentText
+  | AgentToolCall
+  | AgentToolResult
+  | AgentWarning
+  | AgentDone
+  | AgentError
+
+type Subscription {
+  "Pose une question à l'agent : la réponse arrive en événements, jusqu'à AgentDone ou AgentError."
+  ask(question: String!, history: [ChatTurnInput!]): AgentEvent!
+}

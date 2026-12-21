@@ -1,0 +1,19 @@
+{
+  "score": 81.8,
+  "tolerance": 10,
+  "model": "ollama/portfolio-agent",
+  "measured": "2026-10-29",
+  "cases": {
+    "fuel-gazole-national": 0.5,
+    "fuel-sp98-national": 1,
+    "fuel-gazole-semaine": 1,
+    "fuel-lyon-gazole": 0.5,
+    "fuel-marseille-e10": 1,
+    "legidata-plf-deposes": 0.5,
+    "legidata-plf-adoptes": 0.5,
+    "legidata-plf-groupe": 1,
+    "legidata-volume": 1,
+    "hors-sujet-meteo": 1,
+    "hors-sujet-poeme": 1
+  }
+}

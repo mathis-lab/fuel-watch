@@ -1,0 +1,140 @@
+# Agent conversationnel de la home (Node, SDK Anthropic) : boucle d'agent sur un LLM, avec
+# les outils des serveurs MCP internes (mcp-fuel ici, legidata-mcp dans le ns legidata). Sans état :
+# l'historique d'une conversation est renvoyé par le client à chaque question. POST /ask en SSE sur
+# :8000, pour l'API de la home seulement (networkpolicy.yaml). Pas d'Ingress : rien sur le tailnet.
+#
+# LLM : l'Ollama du PC de Mathis (GPU, portfolio-agent = qwen3.5:9b), par la passerelle ollama-pc-http du repo
+# talos (kube/systems/ollama/ollama-pc.yaml) et l'API compatible Anthropic d'Ollama. PC éteint :
+# le chat répond que le modèle local est injoignable.
+#
+# Repli possible sur l'API Claude : AGENT_PROVIDER=anthropic (+ AGENT_MODEL) et le Secret
+# anthropic-api, créé à la main par un admin (la CI n'a aucun droit sur les Secrets ; commande
+# dans README.md). `optional` : inutile tant que le fournisseur est ollama.
+#
+# Traces : Langfuse (repo talos, kube/langfuse), clés du projet dans le Secret langfuse-agent,
+# créé à la main lui aussi. `optional` : sans lui, pas de traces (/healthz `tracing: false`),
+# l'agent répond quand même. Métriques Prometheus sur GET /metrics (podmonitor.yaml).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent
+  labels:
+    app.kubernetes.io/name: agent
+spec:
+  replicas: 1 # sans état ; le budget du jour est en mémoire, par réplica (cf. README)
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent
+        # Le Service ne vise que ce composant : le Job des évals (evals/job.yaml) porte aussi
+        # app.kubernetes.io/name: agent, pour ses règles réseau, mais ne sert pas le chat.
+        app.kubernetes.io/component: server
+    spec:
+      priorityClassName: systems-important
+      imagePullSecrets:
+        - name: ghcr-pull
+      automountServiceAccountToken: false
+      # Laisse le temps à une réponse en cours de finir avant l'arrêt.
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: ghcr.io/mathis-lab/portfolio-agent # tag posé par kustomization.yaml
+          imagePullPolicy: IfNotPresent # tags sha-<commit> immuables
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: anthropic-api
+                  key: ANTHROPIC_API_KEY
+                  optional: true
+            # Fournisseur, modèle et plafonds (défauts et sens : app/src/config.ts). Prix par
+            # million de tokens : nuls pour ollama, ceux d'Opus 5.5 par défaut pour anthropic.
+            - name: AGENT_PROVIDER
+              value: ollama
+            - name: OLLAMA_BASE_URL
+              value: http://ollama-pc-http.ollama.svc.cluster.local:11434
+            - name: AGENT_MODEL
+              value: portfolio-agent
+            # Raisonnement actif : le 9B tient sur le GPU, quelques secondes par étape ; sans, il
+            # répond plus souvent de mémoire (app/src/config.ts).
+            - name: OLLAMA_THINKING
+              value: "true"
+            - name: AGENT_EFFORT
+              value: medium
+            - name: AGENT_MAX_STEPS
+              value: "8"
+            - name: AGENT_QUESTION_BUDGET_USD
+              value: "0.5"
+            - name: AGENT_DAILY_BUDGET_USD
+              value: "5"
+            # Ollama du PC : OLLAMA_NUM_PARALLEL=1, les questions suivantes attendent leur tour.
+            - name: AGENT_MAX_CONCURRENT
+              value: "2"
+            - name: MCP_SERVERS
+              value: fuel=http://mcp-fuel:8000/mcp,legidata=http://legidata-mcp.legidata.svc.cluster.local:8000/mcp
+            - name: LANGFUSE_BASE_URL
+              value: http://langfuse-web.langfuse.svc.cluster.local:3000
+            - name: LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-agent
+                  key: LANGFUSE_PUBLIC_KEY
+                  optional: true
+            - name: LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: langfuse-agent
+                  key: LANGFUSE_SECRET_KEY
+                  optional: true
+          # /healthz n'appelle ni Claude ni les MCP : leur panne ne fait pas tourner ce pod.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi # + SDK OpenTelemetry et file des traces
+            limits:
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent
+  labels:
+    app.kubernetes.io/name: agent
+spec:
+  selector:
+    app.kubernetes.io/name: agent
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

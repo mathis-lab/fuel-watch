@@ -1,0 +1,93 @@
+version: 2
+
+models:
+  - name: station
+    description: Points de vente (coordonnées WGS84, département, carburants publiés sur 30 jours).
+    columns:
+      - name: pdv_id
+        data_tests: [unique, not_null]
+
+  - name: station_voisine
+    description: Paires de stations actives à moins de `rayon_marche_km` (10 km).
+    data_tests:
+      - unique_combinaison:
+          arguments:
+            columns: [pdv_id, voisin_id]
+    columns:
+      - name: voisin_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('station')
+                field: pdv_id
+
+  - name: prix_actuel
+    description: Prix en vigueur maintenant par station et carburant, et sa place sur le marché.
+    data_tests:
+      - unique_combinaison:
+          arguments:
+            columns: [pdv_id, carburant]
+    columns:
+      - name: prix
+        data_tests: [not_null]
+      - name: carburant
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Gazole, SP95, SP98, E10, E85, GPLc]
+              config:
+                severity: warn
+
+  - name: prix_station_jour
+    description: Prix en vigueur chaque jour par station et carburant (3 ans glissants).
+    data_tests:
+      - unique_combinaison:
+          arguments:
+            columns: [pdv_id, carburant, jour]
+
+  - name: prix_zone_jour
+    description: Prix chaque jour par carburant, en France (zone FR) et par département, depuis 2007.
+    data_tests:
+      - unique_combinaison:
+          arguments:
+            columns: [zone, carburant, jour]
+    columns:
+      - name: niveau
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [france, departement]
+
+  - name: pipeline_etat
+    description: Fraîcheur du pipeline (une ligne), pour les chiffres live de la home.
+
+  - name: calendrier_jour
+    description: >
+      Calendrier de la prévision jusqu'à J+60 : jour de la semaine, jour férié, zones
+      scolaires en vacances (`vacances_connues` faux avant le premier calendrier publié).
+    columns:
+      - name: jour
+        data_tests: [unique, not_null]
+      - name: zones_en_vacances
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3]
+                quote: false
+
+  - name: prevision_entree
+    description: >
+      Variables d'entrée de la prévision J+7, par jour et carburant (médiane nationale, dernier
+      Brent et EUR/USD publiés à ce jour, calendrier).
+    data_tests:
+      - unique_combinaison:
+          arguments:
+            columns: [carburant, jour]
+    columns:
+      - name: prix_median
+        data_tests: [not_null]
+      - name: brent_eur_litre
+        data_tests:
+          - not_null:
+              config:
+                severity: warn # source externe injoignable : la prévision le dit, le build passe

@@ -1,0 +1,58 @@
+# Alertes de l'agent (métriques : app/src/metrics.ts). Découvertes par le Prometheus de
+# kube-prometheus-stack (ruleSelectorNilUsesHelmValues: false, repo talos) et envoyées sur ntfy
+# par l'Alertmanager du cluster. Seuils pensés pour le budget du Deployment
+# (AGENT_DAILY_BUDGET_USD=5) : à revoir avec lui.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: agent
+  labels:
+    release: kps
+spec:
+  groups:
+    - name: agent.cost
+      rules:
+        # Le chat de la home s'arrête de répondre une fois le budget atteint (429).
+        - alert: AgentDailyBudgetNearlySpent
+          expr: |
+            max(agent_daily_spent_usd{namespace="portfolio"}) / max(agent_daily_budget_usd{namespace="portfolio"}) > 0.8
+          labels:
+            severity: warning
+          annotations:
+            summary: "Agent de la home : {{ $value | humanizePercentage }} du budget du jour dépensé"
+            description: >-
+              Le chat refusera les questions une fois le budget atteint, jusqu'à minuit UTC.
+              Détail des questions et de leur coût : Langfuse, projet « Agent de la home ».
+        # Dépense anormale sur une heure (questions en boucle, abus malgré la limite par visiteur).
+        - alert: AgentHourlyCostHigh
+          expr: |
+            sum(increase(agent_cost_usd_total{namespace="portfolio"}[1h])) > 1
+          labels:
+            severity: warning
+          annotations:
+            summary: 'Agent de la home : {{ $value | printf "%.2f" }} $ dépensés en une heure'
+            description: >-
+              Plus de 20 % du budget du jour en une heure. Voir le dashboard « Agent de la home »
+              (questions par minute, coût par question) puis les traces dans Langfuse.
+    - name: agent.health
+      rules:
+        - alert: AgentQuestionsFailing
+          expr: |
+            sum(increase(agent_questions_total{namespace="portfolio", stop_reason="error"}[15m])) >= 3
+          labels:
+            severity: warning
+          annotations:
+            summary: 'Agent de la home : {{ $value | printf "%.0f" }} questions en échec en 15 min'
+            description: >-
+              Erreur de l'API Claude ou de l'agent : kubectl -n portfolio logs deploy/agent | grep error
+        - alert: AgentMcpServerUnavailable
+          expr: |
+            sum by (server) (increase(agent_mcp_unavailable_total{namespace="portfolio"}[15m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Agent de la home : outils {{ $labels.server }} indisponibles"
+            description: >-
+              L'agent répond sans les outils de ce serveur MCP (mcp-fuel ici, legidata-mcp dans le
+              ns legidata) : vérifier ses pods et la CNP d'entrée.

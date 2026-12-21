@@ -1,0 +1,24 @@
+# Fuel Watch : ce que le workflow .github/workflows/fuel-watch.yml applique au merge sur main.
+#
+#   kubectl diff -k systems/fuel-watch
+#   kubectl apply -k systems/fuel-watch
+#
+# Image : `latest` ici ; le workflow remplace le tag par sha-<commit> avant d'appliquer,
+# pour que le cluster tourne exactement sur le commit déployé.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: portfolio
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: portfolio
+    includeSelectors: false
+    includeTemplates: true
+resources:
+  - postgres.yaml
+  - monitoring.yaml
+  - archive-pvc.yaml
+  - cronjobs.yaml
+  - networkpolicy.yaml
+images:
+  - name: ghcr.io/mathis-lab/portfolio-fuel-watch
+    newTag: latest

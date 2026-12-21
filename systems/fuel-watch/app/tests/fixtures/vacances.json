@@ -1,0 +1,47 @@
+[
+  {
+    "description": "Vacances de la Toussaint",
+    "population": "-",
+    "start_date": "2026-10-16T22:00:00+00:00",
+    "end_date": "2026-11-01T23:00:00+00:00",
+    "location": "Lyon",
+    "zones": "Zone A",
+    "annee_scolaire": "2026-2027"
+  },
+  {
+    "description": "Vacances de la Toussaint",
+    "population": "-",
+    "start_date": "2026-10-16T22:00:00+00:00",
+    "end_date": "2026-11-01T23:00:00+00:00",
+    "location": "Paris",
+    "zones": "Zone C",
+    "annee_scolaire": "2026-2027"
+  },
+  {
+    "description": "Vacances de la Toussaint",
+    "population": "Enseignants",
+    "start_date": "2026-10-16T22:00:00+00:00",
+    "end_date": "2026-10-31T23:00:00+00:00",
+    "location": "Paris",
+    "zones": "Zone C",
+    "annee_scolaire": "2026-2027"
+  },
+  {
+    "description": "Vacances de la Toussaint",
+    "population": "-",
+    "start_date": "2026-10-16T22:00:00+00:00",
+    "end_date": "2026-11-01T23:00:00+00:00",
+    "location": "Corse",
+    "zones": "Corse",
+    "annee_scolaire": "2026-2027"
+  },
+  {
+    "description": "Vacances de Noël",
+    "population": "-",
+    "start_date": "2026-12-18T23:00:00+00:00",
+    "end_date": "2027-01-03T23:00:00+00:00",
+    "location": "Rennes",
+    "zones": "Zone B",
+    "annee_scolaire": "2026-2027"
+  }
+]

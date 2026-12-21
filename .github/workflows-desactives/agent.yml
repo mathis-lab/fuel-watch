@@ -1,0 +1,224 @@
+# CI/CD de l'agent de la home (systems/agent/).
+#
+#   check   : ESLint, Prettier, tsc, Vitest (agent de bout en bout contre un faux Claude et un faux
+#             serveur MCP : aucun appel à l'API Claude, aucune clé), build
+#   image   : ghcr.io/mathis-lab/portfolio-agent:latest (main) | :sha-<commit> (main et PR, pour
+#             les évals)
+#   diff    : PR → `kubectl diff -k systems/agent` contre le cluster (lecture seule, via le tailnet)
+#   evals   : PR → Job agent-evals-pr<N> dans le cluster (image et config de la PR, vrais serveurs
+#             MCP, Ollama du PC) ; score comparé à systems/agent/evals/baseline.json, résumé dans
+#             la PR. PC éteint : sauté, pas en échec (systems/agent/README.md § Évals)
+#   deploy  : main → `kubectl apply -k systems/agent` avec l'image sha-<commit>. Le merge de la PR
+#             (après lecture de son `kubectl diff`) vaut validation (règle n°1 du repo talos)
+#
+# Accès cluster : .github/actions/tailnet-kubectl (identité fédérée Tailscale, tag:ci,
+# droits bornés au ns portfolio). Mise en place : systems/README.md § CI.
+name: agent
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - systems/agent/**
+      - package.json
+      - package-lock.json
+      - tsconfig.base.json
+      - eslint.config.js
+      - .prettierrc.json
+      - .prettierignore
+      - .github/workflows/agent.yml
+      - .github/actions/tailnet-kubectl/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Une PR annule son run précédent ; main ne s'annule jamais (un deploy ne s'interrompt pas).
+concurrency:
+  group: agent-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Même Node que l'image (systems/agent/app/Dockerfile).
+    container: node:24.22.1
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck -w systems/agent/app
+      - run: npm test -w systems/agent/app
+      - run: npm run build -w systems/agent/app
+
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      # Les PR du repo poussent aussi leur image (sha-<commit>) : le job evals la fait tourner.
+      - uses: docker/login-action@v4.6.0
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/portfolio-agent
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: systems/agent/app/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.repository == 'mathis-lab/fuel-watch' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=agent
+          cache-to: type=gha,mode=max,scope=agent
+
+  # Aperçu de ce qu'un merge changerait dans le cluster (server-side dry-run, rien n'est écrit).
+  diff:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Tant que l'identité fédérée Tailscale n'est pas configurée (systems/README.md § CI),
+      # le diff est sauté avec un avertissement plutôt que de mettre la PR en échec.
+      - id: ts
+        name: accès tailnet configuré ?
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        run: |
+          if [ -n "$TS_OAUTH_CLIENT_ID" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::secrets TS_OAUTH_CLIENT_ID / TS_AUDIENCE absents : kubectl diff sauté"; fi
+      - uses: actions/checkout@v7.0.1
+        if: steps.ts.outputs.ready == 'true'
+      - uses: ./.github/actions/tailnet-kubectl
+        if: steps.ts.outputs.ready == 'true'
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      - name: kubectl diff
+        if: steps.ts.outputs.ready == 'true'
+        run: |
+          set +e
+          kubectl diff -k systems/agent | tee "$RUNNER_TEMP/diff.txt"
+          rc=${PIPESTATUS[0]}
+          { echo '### `kubectl diff -k systems/agent`'; echo '```diff'; cat "$RUNNER_TEMP/diff.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 0 = aucun écart, 1 = écarts (normal sur une PR), >1 = erreur
+          [ "$rc" -le 1 ]
+
+  # Évals : la boucle d'agent de la PR pose le jeu de questions (app/src/evals/cases.ts) au vrai LLM
+  # et aux vrais serveurs MCP, depuis un Job du ns portfolio (le runner GitHub n'atteint ni l'un ni
+  # les autres). Le Job prend l'env du Deployment de la PR : un changement de modèle ou de réglage
+  # est évalué avant le merge.
+  evals:
+    needs: image
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'mathis-lab/fuel-watch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      JOB: agent-evals-pr${{ github.event.pull_request.number }}
+    steps:
+      - id: ts
+        name: accès tailnet configuré ?
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        run: |
+          if [ -n "$TS_OAUTH_CLIENT_ID" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::secrets TS_OAUTH_CLIENT_ID / TS_AUDIENCE absents : évals sautées"; fi
+      - uses: actions/checkout@v7.0.1
+        if: steps.ts.outputs.ready == 'true'
+      - uses: ./.github/actions/tailnet-kubectl
+        if: steps.ts.outputs.ready == 'true'
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      - name: lancer le Job
+        if: steps.ts.outputs.ready == 'true'
+        run: |
+          image="ghcr.io/${{ github.repository_owner }}/portfolio-agent:sha-${GITHUB_SHA::7}"
+          kubectl kustomize systems/agent \
+            | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env' \
+            > "$RUNNER_TEMP/env.yaml"
+          yq ".metadata.name = \"$JOB\"
+            | .spec.template.spec.containers[0].image = \"$image\"
+            | .spec.template.spec.containers[0].env = load(\"$RUNNER_TEMP/env.yaml\") + [{\"name\": \"EVAL_RUNS\", \"value\": \"2\"}]" \
+            systems/agent/evals/job.yaml > "$RUNNER_TEMP/job.yaml"
+          # Un seul Job par PR : le run précédent (push suivant) est remplacé.
+          kubectl delete job "$JOB" --ignore-not-found --wait
+          kubectl apply -f "$RUNNER_TEMP/job.yaml"
+      - name: attendre la fin
+        if: steps.ts.outputs.ready == 'true'
+        run: |
+          for _ in $(seq 180); do
+            state=$(kubectl get job "$JOB" -o jsonpath='{.status.succeeded}/{.status.failed}')
+            [ "$state" != "/" ] && break
+            sleep 10
+          done
+          echo "Job $JOB : $state (réussi/échoué)"
+          kubectl logs "job/$JOB" | tee "$RUNNER_TEMP/evals.log"
+          grep '^EVAL_RESULT ' "$RUNNER_TEMP/evals.log" | tail -1 | cut -d' ' -f2- > "$RUNNER_TEMP/result.json"
+          if [ ! -s "$RUNNER_TEMP/result.json" ]; then
+            echo '{"status":"error","reason":"pas de ligne EVAL_RESULT dans les logs du Job"}' > "$RUNNER_TEMP/result.json"
+            kubectl describe job "$JOB" | tail -20
+          fi
+      - name: comparer à la référence
+        if: steps.ts.outputs.ready == 'true'
+        run: |
+          set +e
+          node systems/agent/evals/compare.mjs "$RUNNER_TEMP/result.json" systems/agent/evals/baseline.json \
+            > "$RUNNER_TEMP/summary.md"
+          rc=$?
+          cat "$RUNNER_TEMP/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+  deploy:
+    needs: image
+    # Copie publique : le déploiement ne tourne que depuis le dépôt privé.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'mathis-lab/fuel-watch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-agent
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/tailnet-kubectl
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      # Image du commit déployé (même tag que le job image : sha-<7 caractères>)
+      - name: tag de l'image
+        run: |
+          sed -i "s/newTag: latest/newTag: sha-${GITHUB_SHA::7}/" systems/agent/kustomization.yaml
+          grep -n newTag systems/agent/kustomization.yaml
+      - name: kubectl diff
+        run: kubectl diff -k systems/agent || [ $? -eq 1 ]
+      - name: kubectl apply
+        run: kubectl apply -k systems/agent
+      - name: vérifier
+        run: kubectl rollout status deploy/agent --timeout=5m

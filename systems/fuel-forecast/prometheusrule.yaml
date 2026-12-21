@@ -1,0 +1,72 @@
+# Alertes de la prévision Fuel Watch. Métriques : requêtes de ../fuel-watch/monitoring.yaml,
+# exportées par fuel-pg. Découvertes par le Prometheus de kube-prometheus-stack (repo talos) et
+# envoyées sur ntfy par l'Alertmanager du cluster. Les seuils sur l'erreur attendent 20 jours
+# cibles échus par carburant et horizon (sur 28) : rien ne part les trois premières semaines.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: fuel-forecast
+  labels:
+    release: kps
+spec:
+  groups:
+    - name: fuel-forecast
+      rules:
+        # Le CronJob tourne à 8 h 30 : 30 h sans écriture = un passage manqué.
+        - alert: FuelForecastNotPublished
+          expr: |
+            time() - max(cnpg_fuel_forecast_publication_derniere{namespace="portfolio"}) > 30 * 3600
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Fuel Forecast : pas de prévision depuis {{ $value | humanizeDuration }}"
+            description: >-
+              kubectl -n portfolio get jobs -l app.kubernetes.io/name=fuel-forecast-jobs, puis les
+              logs du dernier job (MLflow joignable ? marts à jour ?).
+        - alert: FuelForecastMetricsMissing
+          expr: |
+            absent(cnpg_fuel_forecast_publication_derniere{namespace="portfolio"})
+          for: 1d
+          labels:
+            severity: warning
+          annotations:
+            summary: "Fuel Forecast : métriques de suivi absentes"
+            description: >-
+              Requête de ../fuel-watch/monitoring.yaml en échec (droits de cnpg_metrics_exporter,
+              table forecast.erreur) : kubectl -n portfolio logs fuel-pg-1 | grep -i query.
+        # Le naïf est servi là où il gagnait au backtest : s'il gagne nettement en réel ailleurs,
+        # le modèle ne tient plus (rupture de tendance, donnée d'entrée cassée).
+        - alert: FuelForecastWorseThanNaive
+          expr: |
+            (
+              max by (carburant, horizon) (cnpg_fuel_forecast_erreur_mae{namespace="portfolio"})
+              / max by (carburant, horizon) (cnpg_fuel_forecast_erreur_mae_naif{namespace="portfolio"})
+            ) > 1.25
+            and max by (carburant, horizon) (cnpg_fuel_forecast_erreur_n{namespace="portfolio"}) >= 20
+          for: 1d
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              Fuel Forecast : {{ $labels.carburant }} à J+{{ $labels.horizon }}, erreur réelle
+              {{ $value | humanizePercentage }} de celle du naïf sur 28 jours
+            description: >-
+              Dashboard Grafana « Fuel Watch : prévision », puis le backtest de la version dans
+              MLflow (fuel-mlflow). Un réentraînement forcé : fuelforecast entrainer.
+        # L'intervalle à 80 % vient des erreurs du backtest : s'il ne couvre plus le réel, la
+        # volatilité a changé.
+        - alert: FuelForecastIntervalTooNarrow
+          expr: |
+            max by (carburant, horizon) (cnpg_fuel_forecast_erreur_couverture{namespace="portfolio"}) < 0.6
+            and max by (carburant, horizon) (cnpg_fuel_forecast_erreur_n{namespace="portfolio"}) >= 20
+          for: 1d
+          labels:
+            severity: info
+          annotations:
+            summary: >-
+              Fuel Forecast : intervalle à 80 % du {{ $labels.carburant }} à J+{{ $labels.horizon }}
+              tenu {{ $value | humanizePercentage }} du temps
+            description: >-
+              La volatilité réelle dépasse celle de l'année de backtest : le réentraînement
+              hebdomadaire la rattrapera, à surveiller s'il persiste.

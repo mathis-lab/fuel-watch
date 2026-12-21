@@ -1,0 +1,22 @@
+# Serveur MCP Fuel Watch : ce que le workflow .github/workflows/mcp-fuel.yml applique au merge
+# sur main.
+#
+#   kubectl diff -k systems/mcp-fuel
+#   kubectl apply -k systems/mcp-fuel
+#
+# Image : `latest` ici ; le workflow remplace le tag par sha-<commit> avant d'appliquer,
+# pour que le cluster tourne exactement sur le commit déployé.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: portfolio
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: portfolio
+    includeSelectors: false
+    includeTemplates: true
+resources:
+  - deployment.yaml
+  - networkpolicy.yaml
+images:
+  - name: ghcr.io/mathis-lab/portfolio-mcp-fuel
+    newTag: latest

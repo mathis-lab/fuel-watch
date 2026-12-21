@@ -1,0 +1,15 @@
+# Métriques de l'agent (questions, tokens, coût, outils : app/src/metrics.ts), scrapées par le
+# Prometheus de kube-prometheus-stack (repo talos), qui découvre tous les PodMonitor. L'entrée
+# correspondante est ouverte dans networkpolicy.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

@@ -1,0 +1,13 @@
+# Archive brute : fichiers annuels (2007 → l'an dernier, ~400 Mo) et fichiers du jour
+# (~1 Mo/jour). Le serveur ne garde les fichiers du jour que 30 jours : ce volume est la seule
+# copie au-delà, ne jamais le supprimer (cf. README). Extensible à chaud.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fuel-watch-archive
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 5Gi

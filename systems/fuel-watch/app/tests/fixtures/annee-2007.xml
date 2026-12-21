@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="ISO-8859-1" standalone="yes"?>
+<pdv_liste>
+  <pdv id="1000001" latitude="4620100" longitude="519700" cp="01000" pop="R">
+    <adresse>ANCIENNE ADRESSE</adresse>
+    <ville>SAINT-DENIS-LES-BOURG</ville>
+    <prix nom="Gazole" id="1" maj="2007-01-02T09:01:58" valeur="1047"/>
+    <prix nom="Gazole" id="1" maj="2007-01-09T08:30:00" valeur="1039"/>
+    <prix nom="SP95" id="2" maj="2007-01-02T09:01:58" valeur="1189"/>
+    <fermeture type="D" debut="2007-03-01T00:00:00" fin=""/>
+  </pdv>
+  <pdv id="1000002" latitude="46.21" longitude="5.205" cp="01000" pop="A">
+    <adresse>AIRE</adresse>
+    <ville>BOURG-EN-BRESSE</ville>
+    <prix nom="Gazole" id="1" maj="2007-01-03T10:00:00" valeur="1099"/>
+  </pdv>
+</pdv_liste>

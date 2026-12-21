@@ -1,0 +1,78 @@
+# Isolation réseau de la prévision — CiliumNetworkPolicy (default-deny + allowlist).
+#
+# Job quotidien : aucune entrée. Sortie : DNS, Postgres (fuel-pg, dont la CNP autorise l'entrée
+# correspondante dans ../fuel-watch/networkpolicy.yaml) et le serveur MLflow. Pas d'internet.
+#
+# MLflow : entrée depuis le job, le proxy de l'Ingress Tailscale de CE ns et les sondes du
+# kubelet. Sortie : aucune (métadonnées et artefacts sur son PVC).
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace portfolio --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fuel-forecast-jobs
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: fuel-forecast-jobs
+  ingress:
+    - {} # règle vide : aucune entrée autorisée (active le default-deny en entrée)
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: fuel-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: fuel-mlflow
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fuel-mlflow
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: fuel-mlflow
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: fuel-forecast-jobs
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: tailscale
+            k8s:tailscale.com/managed: "true"
+            k8s:tailscale.com/parent-resource-ns: portfolio
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+  egress:
+    - {} # règle vide : aucune sortie autorisée

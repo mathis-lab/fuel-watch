@@ -1,0 +1,58 @@
+# Métriques métier ajoutées à l'exporter de fuel-pg (CloudNativePG, `spec.monitoring` de
+# postgres.yaml) : scrapées par le PodMonitor fuel-pg comme les métriques de l'instance, sous le
+# nom cnpg_<requête>_<colonne>. Alertes et dashboard : ../fuel-forecast/.
+#
+# Les requêtes tournent dans une transaction en lecture seule, avec le rôle cnpg_metrics_exporter
+# (pg_monitor) : ses droits sur le schéma forecast sont posés par le job de prévision
+# (001_forecast.sql). Label cnpg.io/reload : l'instance relit ce ConfigMap sans redémarrer.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fuel-pg-monitoring
+  labels:
+    cnpg.io/reload: ""
+data:
+  queries.yaml: |
+    # Erreur réalisée des 28 derniers jours cibles, par carburant et horizon (€/l).
+    fuel_forecast_erreur:
+      query: |
+        SELECT carburant, horizon::text AS horizon, count(*) AS n,
+               avg(err)::float8 AS mae, avg(err_naif)::float8 AS mae_naif,
+               avg(dans_intervalle::int)::float8 AS couverture
+        FROM forecast.erreur
+        WHERE jour_cible >= (pg_catalog.now() AT TIME ZONE 'Europe/Paris')::date - 28
+        GROUP BY carburant, horizon
+      target_databases: ["fuelwatch"]
+      metrics:
+        - carburant:
+            usage: LABEL
+            description: Carburant
+        - horizon:
+            usage: LABEL
+            description: Horizon de la prévision, en jours
+        - n:
+            usage: GAUGE
+            description: Prévisions échues sur 28 jours
+        - mae:
+            usage: GAUGE
+            description: Erreur absolue moyenne de la prévision servie (€/l)
+        - mae_naif:
+            usage: GAUGE
+            description: Erreur absolue moyenne du naïf, le prix du jour d'origine (€/l)
+        - couverture:
+            usage: GAUGE
+            description: Part des prix réels dans l'intervalle à 80 % (cible 0,8)
+    # Fraîcheur : la dernière prévision écrite, et le jour d'origine le plus récent.
+    fuel_forecast_publication:
+      query: |
+        SELECT pg_catalog.date_part('epoch', max(calcule_le))::float8 AS derniere,
+               pg_catalog.date_part('epoch', max(origine)::timestamp)::float8 AS origine
+        FROM forecast.prediction
+      target_databases: ["fuelwatch"]
+      metrics:
+        - derniere:
+            usage: GAUGE
+            description: Instant de la dernière prévision écrite (secondes Unix)
+        - origine:
+            usage: GAUGE
+            description: Jour d'origine de la dernière prévision (minuit UTC, secondes Unix)

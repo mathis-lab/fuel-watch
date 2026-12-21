@@ -1,0 +1,20 @@
+# Postgres local pour le dev et les tests (même majeure que le cluster : CloudNativePG, PG 18).
+#   docker compose -f systems/fuel-watch/app/compose.yaml up -d
+services:
+  postgres:
+    image: postgres:18.4
+    environment:
+      POSTGRES_USER: fuelwatch
+      POSTGRES_PASSWORD: fuelwatch
+      POSTGRES_DB: fuelwatch
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fuelwatch"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:

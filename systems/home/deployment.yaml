@@ -1,0 +1,110 @@
+# Home portfolio : API GraphQL (Node) + front React buildé dans la même image (app/Dockerfile).
+# Sans état. Lit les marts Fuel Watch (fuel-pg, rôle fuel_home en lecture seule) et l'API
+# Legidata (ns legidata, lecture). Exposée sur
+# le tailnet seulement : ingress.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: home
+  labels:
+    app.kubernetes.io/name: home
+spec:
+  replicas: 1 # sans état : passer à 2+ une fois multi-node
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: home
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: home
+    spec:
+      priorityClassName: systems-important
+      imagePullSecrets:
+        - name: ghcr-pull
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: home
+          image: ghcr.io/mathis-lab/portfolio-home # tag posé par kustomization.yaml
+          imagePullPolicy: IfNotPresent # tags sha-<commit> immuables
+          ports:
+            - name: http
+              containerPort: 4000
+          env:
+            # Lien « Voir le site » de la carte Legidata (tailnet ; domaine public à l'ouverture).
+            - name: LEGIDATA_URL
+              value: https://legidata.tailnet-xxxx.ts.net
+            # Chiffres live de la section Legidata : son API dans le cluster (ns legidata, repo
+            # mathis-lab/legidata-opendata), /api/stats et /api/imports. Sa CNP doit accepter la home.
+            - name: LEGIDATA_API_URL
+              value: http://legidata-api.legidata.svc.cluster.local
+            # Chat de la home : le service agent (../agent) ; sa CNP doit accepter la home.
+            # Limite par visiteur : CHAT_LIMIT questions par CHAT_WINDOW_MINUTES.
+            - name: AGENT_URL
+              value: http://agent:8000
+            - name: CHAT_LIMIT
+              value: "10"
+            - name: CHAT_WINDOW_MINUTES
+              value: "10"
+            # Dashboard Fuel Watch : marts de fuel-pg (toutes instances : -r). Secret créé à la
+            # main (systems/fuel-watch/README.md § Rôle de la home) ; optionnel : sans lui, la
+            # home tourne et la section Fuel Watch dit que les données ne sont pas branchées.
+            - name: FUEL_PG_HOST
+              value: fuel-pg-r
+            - name: FUEL_PG_DATABASE
+              value: fuelwatch
+            - name: FUEL_PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: fuel-pg-home
+                  key: username
+                  optional: true
+            - name: FUEL_PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fuel-pg-home
+                  key: password
+                  optional: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 20m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: home
+  labels:
+    app.kubernetes.io/name: home
+spec:
+  selector:
+    app.kubernetes.io/name: home
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

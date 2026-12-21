@@ -1,0 +1,88 @@
+/* eslint-disable */
+import * as types from './graphql';
+import type { TypedDocumentNode as DocumentNode } from '@graphql-typed-document-node/core';
+
+/**
+ * Map of all GraphQL operations in the project.
+ *
+ * This map has several performance disadvantages:
+ * 1. It is not tree-shakeable, so it will include all operations in the project.
+ * 2. It is not minifiable, so the string of a GraphQL query will be multiple times inside the bundle.
+ * 3. It does not support dead code elimination, so it will add unused operations.
+ *
+ * Therefore it is highly recommended to use the babel or swc plugin for production.
+ * Learn more about it here: https://the-guild.dev/graphql/codegen/plugins/presets/preset-client#reducing-bundle-size
+ */
+type Documents = {
+    "\n  query AgentStatus {\n    agent {\n      available\n      model\n    }\n  }\n": typeof types.AgentStatusDocument,
+    "\n  subscription Ask($question: String!, $history: [ChatTurnInput!]) {\n    ask(question: $question, history: $history) {\n      __typename\n      ... on AgentText {\n        delta\n      }\n      ... on AgentToolCall {\n        id\n        name\n        input\n      }\n      ... on AgentToolResult {\n        id\n        name\n        isError\n        content\n      }\n      ... on AgentWarning {\n        message\n      }\n      ... on AgentDone {\n        stopReason\n        model\n        steps\n        inputTokens\n        outputTokens\n        cacheReadTokens\n        cacheWriteTokens\n      }\n      ... on AgentError {\n        message\n        retryable\n      }\n    }\n  }\n": typeof types.AskDocument,
+    "\n  query FuelOverview($fuel: Fuel!, $days: Int!) {\n    fuelWatch {\n      status {\n        lastSnapshotAt\n        lastPriceAt\n        activeStations\n        currentPrices\n        firstDay\n        historicalPrices\n      }\n      national {\n        fuel\n        median\n        weekAgoMedian\n        stations\n      }\n      trend(fuel: $fuel, days: $days) {\n        day\n        median\n        mean\n        d1\n        d9\n        stations\n      }\n      forecast(fuel: $fuel) {\n        origin\n        model\n        version\n        points {\n          horizon\n          day\n          value\n          p10\n          p90\n          naive\n        }\n        backtest {\n          horizon\n          samples\n          lightgbmMae\n          naiveMae\n        }\n      }\n    }\n  }\n": typeof types.FuelOverviewDocument,
+    "\n  query FuelMap($fuel: Fuel!, $south: Float!, $west: Float!, $north: Float!, $east: Float!) {\n    fuelWatch {\n      map(fuel: $fuel, south: $south, west: $west, north: $north, east: $east) {\n        stationId\n        latitude\n        longitude\n        price\n        nationalGap\n      }\n    }\n  }\n": typeof types.FuelMapDocument,
+    "\n  query FuelNear($fuel: Fuel!, $latitude: Float!, $longitude: Float!) {\n    fuelWatch {\n      cheapestNear(fuel: $fuel, latitude: $latitude, longitude: $longitude, limit: 8) {\n        stationId\n        city\n        roadType\n        price\n        updatedAt\n        distanceKm\n        localGap\n      }\n    }\n  }\n": typeof types.FuelNearDocument,
+    "\n  query FuelStation($id: ID!, $fuel: Fuel!, $days: Int!) {\n    fuelWatch {\n      station(id: $id) {\n        id\n        address\n        city\n        postcode\n        roadType\n        open24h\n        services\n        prices {\n          fuel\n          price\n          updatedAt\n          outOfStock\n          localMedian\n          localGap\n        }\n        history(fuel: $fuel, days: $days) {\n          day\n          price\n        }\n      }\n    }\n  }\n": typeof types.FuelStationDocument,
+    "\n  query Home($skill: Skill) {\n    profile {\n      name\n      headline\n      summary\n      links {\n        label\n        url\n      }\n    }\n    projects(skill: $skill) {\n      slug\n      name\n      tagline\n      pitch\n      status\n      skills {\n        skill\n        level\n      }\n      stack\n      highlights\n      links {\n        label\n        url\n      }\n    }\n  }\n": typeof types.HomeDocument,
+    "\n  query Legidata {\n    legidata {\n      dossiers\n      laws\n      amendments\n      statuses {\n        status\n        count\n      }\n      amendmentsByYear {\n        year\n        chamber\n        count\n        adopted\n      }\n      imports {\n        source\n        lastSuccessAt\n        failedRuns\n      }\n    }\n    project(slug: \"legidata\") {\n      links {\n        label\n        url\n      }\n    }\n  }\n": typeof types.LegidataDocument,
+};
+const documents: Documents = {
+    "\n  query AgentStatus {\n    agent {\n      available\n      model\n    }\n  }\n": types.AgentStatusDocument,
+    "\n  subscription Ask($question: String!, $history: [ChatTurnInput!]) {\n    ask(question: $question, history: $history) {\n      __typename\n      ... on AgentText {\n        delta\n      }\n      ... on AgentToolCall {\n        id\n        name\n        input\n      }\n      ... on AgentToolResult {\n        id\n        name\n        isError\n        content\n      }\n      ... on AgentWarning {\n        message\n      }\n      ... on AgentDone {\n        stopReason\n        model\n        steps\n        inputTokens\n        outputTokens\n        cacheReadTokens\n        cacheWriteTokens\n      }\n      ... on AgentError {\n        message\n        retryable\n      }\n    }\n  }\n": types.AskDocument,
+    "\n  query FuelOverview($fuel: Fuel!, $days: Int!) {\n    fuelWatch {\n      status {\n        lastSnapshotAt\n        lastPriceAt\n        activeStations\n        currentPrices\n        firstDay\n        historicalPrices\n      }\n      national {\n        fuel\n        median\n        weekAgoMedian\n        stations\n      }\n      trend(fuel: $fuel, days: $days) {\n        day\n        median\n        mean\n        d1\n        d9\n        stations\n      }\n      forecast(fuel: $fuel) {\n        origin\n        model\n        version\n        points {\n          horizon\n          day\n          value\n          p10\n          p90\n          naive\n        }\n        backtest {\n          horizon\n          samples\n          lightgbmMae\n          naiveMae\n        }\n      }\n    }\n  }\n": types.FuelOverviewDocument,
+    "\n  query FuelMap($fuel: Fuel!, $south: Float!, $west: Float!, $north: Float!, $east: Float!) {\n    fuelWatch {\n      map(fuel: $fuel, south: $south, west: $west, north: $north, east: $east) {\n        stationId\n        latitude\n        longitude\n        price\n        nationalGap\n      }\n    }\n  }\n": types.FuelMapDocument,
+    "\n  query FuelNear($fuel: Fuel!, $latitude: Float!, $longitude: Float!) {\n    fuelWatch {\n      cheapestNear(fuel: $fuel, latitude: $latitude, longitude: $longitude, limit: 8) {\n        stationId\n        city\n        roadType\n        price\n        updatedAt\n        distanceKm\n        localGap\n      }\n    }\n  }\n": types.FuelNearDocument,
+    "\n  query FuelStation($id: ID!, $fuel: Fuel!, $days: Int!) {\n    fuelWatch {\n      station(id: $id) {\n        id\n        address\n        city\n        postcode\n        roadType\n        open24h\n        services\n        prices {\n          fuel\n          price\n          updatedAt\n          outOfStock\n          localMedian\n          localGap\n        }\n        history(fuel: $fuel, days: $days) {\n          day\n          price\n        }\n      }\n    }\n  }\n": types.FuelStationDocument,
+    "\n  query Home($skill: Skill) {\n    profile {\n      name\n      headline\n      summary\n      links {\n        label\n        url\n      }\n    }\n    projects(skill: $skill) {\n      slug\n      name\n      tagline\n      pitch\n      status\n      skills {\n        skill\n        level\n      }\n      stack\n      highlights\n      links {\n        label\n        url\n      }\n    }\n  }\n": types.HomeDocument,
+    "\n  query Legidata {\n    legidata {\n      dossiers\n      laws\n      amendments\n      statuses {\n        status\n        count\n      }\n      amendmentsByYear {\n        year\n        chamber\n        count\n        adopted\n      }\n      imports {\n        source\n        lastSuccessAt\n        failedRuns\n      }\n    }\n    project(slug: \"legidata\") {\n      links {\n        label\n        url\n      }\n    }\n  }\n": types.LegidataDocument,
+};
+
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ *
+ *
+ * @example
+ * ```ts
+ * const query = graphql(`query GetUser($id: ID!) { user(id: $id) { name } }`);
+ * ```
+ *
+ * The query argument is unknown!
+ * Please regenerate the types.
+ */
+export function graphql(source: string): unknown;
+
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  query AgentStatus {\n    agent {\n      available\n      model\n    }\n  }\n"): (typeof documents)["\n  query AgentStatus {\n    agent {\n      available\n      model\n    }\n  }\n"];
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  subscription Ask($question: String!, $history: [ChatTurnInput!]) {\n    ask(question: $question, history: $history) {\n      __typename\n      ... on AgentText {\n        delta\n      }\n      ... on AgentToolCall {\n        id\n        name\n        input\n      }\n      ... on AgentToolResult {\n        id\n        name\n        isError\n        content\n      }\n      ... on AgentWarning {\n        message\n      }\n      ... on AgentDone {\n        stopReason\n        model\n        steps\n        inputTokens\n        outputTokens\n        cacheReadTokens\n        cacheWriteTokens\n      }\n      ... on AgentError {\n        message\n        retryable\n      }\n    }\n  }\n"): (typeof documents)["\n  subscription Ask($question: String!, $history: [ChatTurnInput!]) {\n    ask(question: $question, history: $history) {\n      __typename\n      ... on AgentText {\n        delta\n      }\n      ... on AgentToolCall {\n        id\n        name\n        input\n      }\n      ... on AgentToolResult {\n        id\n        name\n        isError\n        content\n      }\n      ... on AgentWarning {\n        message\n      }\n      ... on AgentDone {\n        stopReason\n        model\n        steps\n        inputTokens\n        outputTokens\n        cacheReadTokens\n        cacheWriteTokens\n      }\n      ... on AgentError {\n        message\n        retryable\n      }\n    }\n  }\n"];
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  query FuelOverview($fuel: Fuel!, $days: Int!) {\n    fuelWatch {\n      status {\n        lastSnapshotAt\n        lastPriceAt\n        activeStations\n        currentPrices\n        firstDay\n        historicalPrices\n      }\n      national {\n        fuel\n        median\n        weekAgoMedian\n        stations\n      }\n      trend(fuel: $fuel, days: $days) {\n        day\n        median\n        mean\n        d1\n        d9\n        stations\n      }\n      forecast(fuel: $fuel) {\n        origin\n        model\n        version\n        points {\n          horizon\n          day\n          value\n          p10\n          p90\n          naive\n        }\n        backtest {\n          horizon\n          samples\n          lightgbmMae\n          naiveMae\n        }\n      }\n    }\n  }\n"): (typeof documents)["\n  query FuelOverview($fuel: Fuel!, $days: Int!) {\n    fuelWatch {\n      status {\n        lastSnapshotAt\n        lastPriceAt\n        activeStations\n        currentPrices\n        firstDay\n        historicalPrices\n      }\n      national {\n        fuel\n        median\n        weekAgoMedian\n        stations\n      }\n      trend(fuel: $fuel, days: $days) {\n        day\n        median\n        mean\n        d1\n        d9\n        stations\n      }\n      forecast(fuel: $fuel) {\n        origin\n        model\n        version\n        points {\n          horizon\n          day\n          value\n          p10\n          p90\n          naive\n        }\n        backtest {\n          horizon\n          samples\n          lightgbmMae\n          naiveMae\n        }\n      }\n    }\n  }\n"];
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  query FuelMap($fuel: Fuel!, $south: Float!, $west: Float!, $north: Float!, $east: Float!) {\n    fuelWatch {\n      map(fuel: $fuel, south: $south, west: $west, north: $north, east: $east) {\n        stationId\n        latitude\n        longitude\n        price\n        nationalGap\n      }\n    }\n  }\n"): (typeof documents)["\n  query FuelMap($fuel: Fuel!, $south: Float!, $west: Float!, $north: Float!, $east: Float!) {\n    fuelWatch {\n      map(fuel: $fuel, south: $south, west: $west, north: $north, east: $east) {\n        stationId\n        latitude\n        longitude\n        price\n        nationalGap\n      }\n    }\n  }\n"];
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  query FuelNear($fuel: Fuel!, $latitude: Float!, $longitude: Float!) {\n    fuelWatch {\n      cheapestNear(fuel: $fuel, latitude: $latitude, longitude: $longitude, limit: 8) {\n        stationId\n        city\n        roadType\n        price\n        updatedAt\n        distanceKm\n        localGap\n      }\n    }\n  }\n"): (typeof documents)["\n  query FuelNear($fuel: Fuel!, $latitude: Float!, $longitude: Float!) {\n    fuelWatch {\n      cheapestNear(fuel: $fuel, latitude: $latitude, longitude: $longitude, limit: 8) {\n        stationId\n        city\n        roadType\n        price\n        updatedAt\n        distanceKm\n        localGap\n      }\n    }\n  }\n"];
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  query FuelStation($id: ID!, $fuel: Fuel!, $days: Int!) {\n    fuelWatch {\n      station(id: $id) {\n        id\n        address\n        city\n        postcode\n        roadType\n        open24h\n        services\n        prices {\n          fuel\n          price\n          updatedAt\n          outOfStock\n          localMedian\n          localGap\n        }\n        history(fuel: $fuel, days: $days) {\n          day\n          price\n        }\n      }\n    }\n  }\n"): (typeof documents)["\n  query FuelStation($id: ID!, $fuel: Fuel!, $days: Int!) {\n    fuelWatch {\n      station(id: $id) {\n        id\n        address\n        city\n        postcode\n        roadType\n        open24h\n        services\n        prices {\n          fuel\n          price\n          updatedAt\n          outOfStock\n          localMedian\n          localGap\n        }\n        history(fuel: $fuel, days: $days) {\n          day\n          price\n        }\n      }\n    }\n  }\n"];
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  query Home($skill: Skill) {\n    profile {\n      name\n      headline\n      summary\n      links {\n        label\n        url\n      }\n    }\n    projects(skill: $skill) {\n      slug\n      name\n      tagline\n      pitch\n      status\n      skills {\n        skill\n        level\n      }\n      stack\n      highlights\n      links {\n        label\n        url\n      }\n    }\n  }\n"): (typeof documents)["\n  query Home($skill: Skill) {\n    profile {\n      name\n      headline\n      summary\n      links {\n        label\n        url\n      }\n    }\n    projects(skill: $skill) {\n      slug\n      name\n      tagline\n      pitch\n      status\n      skills {\n        skill\n        level\n      }\n      stack\n      highlights\n      links {\n        label\n        url\n      }\n    }\n  }\n"];
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(source: "\n  query Legidata {\n    legidata {\n      dossiers\n      laws\n      amendments\n      statuses {\n        status\n        count\n      }\n      amendmentsByYear {\n        year\n        chamber\n        count\n        adopted\n      }\n      imports {\n        source\n        lastSuccessAt\n        failedRuns\n      }\n    }\n    project(slug: \"legidata\") {\n      links {\n        label\n        url\n      }\n    }\n  }\n"): (typeof documents)["\n  query Legidata {\n    legidata {\n      dossiers\n      laws\n      amendments\n      statuses {\n        status\n        count\n      }\n      amendmentsByYear {\n        year\n        chamber\n        count\n        adopted\n      }\n      imports {\n        source\n        lastSuccessAt\n        failedRuns\n      }\n    }\n    project(slug: \"legidata\") {\n      links {\n        label\n        url\n      }\n    }\n  }\n"];
+
+export function graphql(source: string) {
+  return (documents as any)[source] ?? {};
+}
+
+export type DocumentType<TDocumentNode extends DocumentNode<any, any>> = TDocumentNode extends DocumentNode<  infer TType,  any>  ? TType  : never;

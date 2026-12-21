@@ -1,0 +1,76 @@
+# Base Fuel Watch — Cluster CloudNativePG (opérateur : repo talos, kube/cloudnative-pg/).
+#
+# L'opérateur crée :
+#   - le pod fuel-pg-1 et son PVC Longhorn ;
+#   - les Services fuel-pg-rw (primaire), -ro (réplicas), -r (toutes instances) ;
+#   - le Secret fuel-pg-app (rôle propriétaire `fuelwatch` : user, password, uri) → jobs ;
+#   - le rôle `fuel_home` (lecture seule sur marts) depuis le Secret fuel-pg-home, créé à la
+#     main (README § Rôle de la home) → API de la home.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: fuel-pg
+spec:
+  instances: 1 # → 3 une fois multi-node (anti-affinité « preferred » par défaut → passer à required)
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.4-standard-trixie # même image que legidata-pg
+  priorityClassName: systems-important
+  # Une seule instance : le PDB de l'opérateur (minAvailable 1) bloquerait tout drain du node.
+  # À réactiver avec instances: 3.
+  enablePDB: false
+
+  storage:
+    storageClass: longhorn
+    # Historique 2007 → aujourd'hui : ~80 M de changements de prix bruts (~10 Gi avec index)
+    # + marts. Extensible à chaud (Longhorn).
+    size: 30Gi
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+  postgresql:
+    parameters:
+      shared_buffers: 512MB
+      effective_cache_size: 1536MB
+      work_mem: 32MB
+      maintenance_work_mem: 256MB
+      # Reprise de l'historique (fichiers annuels) : moins de checkpoints forcés
+      max_wal_size: 4GB
+
+  # Requêtes métier (erreur de la prévision) ajoutées à l'exporter : monitoring.yaml.
+  monitoring:
+    customQueriesConfigMap:
+      - name: fuel-pg-monitoring
+        key: queries.yaml
+
+  bootstrap:
+    initdb:
+      database: fuelwatch
+      owner: fuelwatch
+
+  managed:
+    roles:
+      # Droits (USAGE + SELECT sur marts) posés par `fuelwatch db-init` (sql/001_init.sql).
+      - name: fuel_home
+        ensure: present
+        login: true
+        connectionLimit: 10
+        passwordSecret:
+          name: fuel-pg-home
+---
+# Métriques des instances (exporter intégré, port `metrics` 9187), scrapées par kps.
+# Dashboard Grafana « CloudNativePG » installé avec l'opérateur.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: fuel-pg
+spec:
+  selector:
+    matchLabels:
+      cnpg.io/cluster: fuel-pg
+      cnpg.io/podRole: instance
+  podMetricsEndpoints:
+    - port: metrics

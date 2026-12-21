@@ -1,0 +1,171 @@
+# CI/CD de la home portfolio (systems/home/).
+#
+#   check   : ESLint, Prettier, tsc, codegen à jour (schéma ↔ types commités), Vitest (dont
+#             l'API Fuel Watch contre un Postgres de service), build
+#   image   : ghcr.io/mathis-lab/portfolio-home:latest | :sha-<commit> (poussée sur main seulement)
+#   diff    : PR → `kubectl diff -k systems/home` contre le cluster (lecture seule, via le tailnet)
+#   deploy  : main → `kubectl apply -k systems/home` avec l'image sha-<commit>. Le merge de la PR
+#             (après lecture de son `kubectl diff`) vaut validation (règle n°1 du repo talos)
+#
+# Accès cluster : .github/actions/tailnet-kubectl (identité fédérée Tailscale, tag:ci,
+# droits bornés au ns portfolio). Mise en place : systems/README.md § CI.
+name: home
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - systems/home/**
+      - package.json
+      - package-lock.json
+      - tsconfig.base.json
+      - eslint.config.js
+      - .prettierrc.json
+      - .prettierignore
+      - .github/workflows/home.yml
+      - .github/actions/tailnet-kubectl/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Une PR annule son run précédent ; main ne s'annule jamais (un deploy ne s'interrompt pas).
+concurrency:
+  group: home-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Même Node que l'image (systems/home/app/Dockerfile).
+    container: node:24.22.1
+    # Base des tests Fuel Watch (test/fixtures/fuel-marts.sql) ; même version que fuel-pg.
+    services:
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_USER: fuelwatch
+          POSTGRES_PASSWORD: fuelwatch
+          POSTGRES_DB: fuelwatch
+        options: >-
+          --health-cmd "pg_isready -U fuelwatch"
+          --health-interval 5s --health-retries 10
+    env:
+      # Job dans un conteneur : le service se joint par son nom.
+      FUEL_TEST_DATABASE_URL: postgresql://fuelwatch:fuelwatch@postgres:5432/fuelwatch
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+      - name: codegen à jour
+        run: |
+          npm run codegen -w systems/home/app/api -w systems/home/app/web
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git diff --exit-code -- systems/home/app \
+            || { echo "::error::types GraphQL périmés : lancer npm run codegen et commiter"; exit 1; }
+      - run: npm test
+      - run: npm run build -w systems/home/app/api -w systems/home/app/web
+
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - uses: docker/login-action@v4.6.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/portfolio-home
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: systems/home/app/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.repository == 'mathis-lab/fuel-watch' && (github.event_name != 'pull_request') }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=home
+          cache-to: type=gha,mode=max,scope=home
+
+  # Aperçu de ce qu'un merge changerait dans le cluster (server-side dry-run, rien n'est écrit).
+  diff:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Tant que l'identité fédérée Tailscale n'est pas configurée (systems/README.md § CI),
+      # le diff est sauté avec un avertissement plutôt que de mettre la PR en échec.
+      - id: ts
+        name: accès tailnet configuré ?
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        run: |
+          if [ -n "$TS_OAUTH_CLIENT_ID" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::secrets TS_OAUTH_CLIENT_ID / TS_AUDIENCE absents : kubectl diff sauté"; fi
+      - uses: actions/checkout@v7.0.1
+        if: steps.ts.outputs.ready == 'true'
+      - uses: ./.github/actions/tailnet-kubectl
+        if: steps.ts.outputs.ready == 'true'
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      - name: kubectl diff
+        if: steps.ts.outputs.ready == 'true'
+        run: |
+          set +e
+          kubectl diff -k systems/home | tee "$RUNNER_TEMP/diff.txt"
+          rc=${PIPESTATUS[0]}
+          { echo '### `kubectl diff -k systems/home`'; echo '```diff'; cat "$RUNNER_TEMP/diff.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 0 = aucun écart, 1 = écarts (normal sur une PR), >1 = erreur
+          [ "$rc" -le 1 ]
+
+  deploy:
+    needs: image
+    # Copie publique : le déploiement ne tourne que depuis le dépôt privé.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'mathis-lab/fuel-watch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-home
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/tailnet-kubectl
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      # Image du commit déployé (même tag que le job image : sha-<7 caractères>)
+      - name: tag de l'image
+        run: |
+          sed -i "s/newTag: latest/newTag: sha-${GITHUB_SHA::7}/" systems/home/kustomization.yaml
+          grep -n newTag systems/home/kustomization.yaml
+      - name: kubectl diff
+        run: kubectl diff -k systems/home || [ $? -eq 1 ]
+      - name: kubectl apply
+        run: kubectl apply -k systems/home
+      - name: vérifier
+        run: kubectl rollout status deploy/home --timeout=5m

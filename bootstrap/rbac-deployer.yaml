@@ -1,0 +1,60 @@
+# Droits du déploiement GitHub Actions, bornés au ns portfolio.
+#
+# La CI rejoint le tailnet avec le tag tag:ci ; l'API server proxy de l'operator
+# Tailscale (k8s-operator-homelab) l'impersonne dans le groupe `portfolio-deployers`
+# (grant tailscale.com/cap/kubernetes de kube/tailscale/acl-policy.jsonc, repo talos).
+# Ce groupe n'a que ce Role : pas de Secrets, pas de RBAC, rien hors du ns.
+# Une ressource d'un nouveau type s'ajoute ici d'abord (puis un admin réapplique ce fichier).
+#
+#   kubectl apply -f bootstrap/rbac-deployer.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: portfolio-deployer
+  namespace: portfolio
+rules:
+  # Ressources décrites dans systems/ (kubectl apply / diff -k systems/<app>)
+  - apiGroups: [""]
+    resources: [services, configmaps, serviceaccounts, persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Fuel Watch : jobs d'ingestion et dbt, base CloudNativePG et ses métriques
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Métriques et alertes (Fuel Watch, agent de la home)
+  - apiGroups: [monitoring.coreos.com]
+    resources: [podmonitors, prometheusrules]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [cilium.io]
+    resources: [ciliumnetworkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Suivi du déploiement (kubectl rollout status, diagnostic en cas d'échec)
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: portfolio-deployers
+  namespace: portfolio
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: portfolio-deployer
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: portfolio-deployers

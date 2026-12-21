@@ -1,0 +1,14 @@
+# Tout ce qui tourne dans le ns portfolio, une app par dossier (bootstrap/ est appliqué
+# à part, par un admin). Chaque app se déploie aussi seule, par son workflow :
+#
+#   kubectl diff -k systems            # aperçu de tout
+#   kubectl apply -k systems           # tout, avec les images `latest`
+#   kubectl apply -k systems/home   # une app (ce que fait la CI, image sha-<commit>)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - home
+  - fuel-watch
+  - fuel-forecast
+  - mcp-fuel
+  - agent

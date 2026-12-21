@@ -1,0 +1,58 @@
+# Fuel Forecast : prévision à 7 jours du prix médian national des carburants (Fuel Watch).
+# Projet uv autonome :
+#   uv sync                         # venv de dev (dépendances + outils)
+#   uv run fuelforecast --help
+[project]
+name = "fuelforecast"
+version = "0.1.0"
+description = "Prévision J+7 des prix des carburants : backtest, LightGBM, MLflow"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "lightgbm==4.7.0",
+    "mlflow-skinny==3.17.1",
+    "numpy==2.5.4",
+    "pandas==3.0.6",
+    "psycopg[binary]==3.3.6",
+    "pydantic-settings==2.16.1",
+    "typer==0.27.3",
+]
+
+[project.scripts]
+fuelforecast = "fuelforecast.cli:app"
+
+[dependency-groups]
+dev = [
+    "mypy==2.4.0",
+    "pandas-stubs==3.0.5.260914",
+    "pytest==9.1.1",
+    "ruff==0.17.2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fuelforecast"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+packages = ["fuelforecast"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["lightgbm.*", "mlflow.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+pythonpath = ["."]

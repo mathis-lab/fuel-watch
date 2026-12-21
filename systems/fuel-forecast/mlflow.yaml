@@ -1,0 +1,123 @@
+# Serveur MLflow (image officielle) : suivi des entraînements (paramètres, scores du backtest)
+# et registre du modèle `fuel-watch-j7` (alias `champion` = version servie). Métadonnées en
+# SQLite, artefacts (modèles) sur disque, tous deux sur le PVC ; le serveur relaie les artefacts
+# (--serve-artifacts) : les clients n'ont besoin que de HTTP. Un seul worker : SQLite.
+# UI sur le tailnet (ingress.yaml) ; clients dans le cluster : networkpolicy.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fuel-mlflow
+  labels:
+    app.kubernetes.io/name: fuel-mlflow
+spec:
+  replicas: 1 # SQLite sur un PVC RWO : un seul pod
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuel-mlflow
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fuel-mlflow
+    spec:
+      priorityClassName: systems-important
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mlflow
+          image: ghcr.io/mlflow/mlflow:v3.17.1
+          imagePullPolicy: IfNotPresent
+          command: [mlflow, server]
+          args:
+            - --host=0.0.0.0
+            - --port=5000
+            - --workers=1
+            - --backend-store-uri=sqlite:////mlflow/mlflow.db
+            - --artifacts-destination=/mlflow/artifacts
+            - --serve-artifacts
+            # En-têtes Host acceptés (protection DNS rebinding) : le Service dans le ns et le nom
+            # tailnet de l'Ingress.
+            - --allowed-hosts=fuel-mlflow,fuel-mlflow:5000,fuel-mlflow.tailnet-xxxx.ts.net
+          env:
+            - name: HOME
+              value: /tmp
+            - name: MLFLOW_DISABLE_AGENT_HINT
+              value: "1"
+            # Exécuteur de jobs du serveur (huey : ~8 processus de ~220 Mo, scoring en ligne des
+            # traces GenAI) : inutile ici, et il dépassait la limite mémoire (OOMKilled).
+            - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 20m
+              memory: 384Mi # ~470 Mo mesurés sans l'exécuteur de jobs (serveur + uvicorn)
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /mlflow
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: fuel-mlflow
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fuel-mlflow
+  labels:
+    app.kubernetes.io/name: fuel-mlflow
+spec:
+  selector:
+    app.kubernetes.io/name: fuel-mlflow
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+# Une version du modèle pèse quelques centaines de Ko (7 boosters + backtest), une par semaine.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fuel-mlflow
+  labels:
+    app.kubernetes.io/name: fuel-mlflow
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 2Gi

@@ -1,0 +1,19 @@
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+.env
+.env.*
+!.env.example
+test-results/
+playwright-report/
+# Python (Fuel Watch)
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+systems/fuel-watch/app/dbt/target/
+systems/fuel-watch/app/dbt/logs/
+systems/fuel-watch/app/dbt/.user.yml
+systems/fuel-watch/app/archive/

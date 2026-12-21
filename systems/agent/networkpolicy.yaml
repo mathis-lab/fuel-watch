@@ -1,0 +1,111 @@
+# Isolation réseau de l'agent — CiliumNetworkPolicy (default-deny + allowlist).
+# Entrée : l'API de la home (le chat ; ../home/networkpolicy.yaml autorise la sortie
+# correspondante), la devbox (ns dev, tests en direct), Prometheus (GET /metrics) et les sondes
+# du kubelet.
+# Sortie : DNS, le LLM (passerelle ollama-pc-http vers l'Ollama du PC, ou api.anthropic.com:443 en repli),
+# et les deux serveurs MCP : mcp-fuel
+# (../mcp-fuel/networkpolicy.yaml autorise l'entrée correspondante) et legidata-mcp (repo
+# mathis-lab/legidata-opendata, kube/systems/mcp/networkpolicy.yaml), et Langfuse pour les traces (repo
+# talos, kube/langfuse/networkpolicy.yaml autorise l'entrée). Ni les bases, ni le reste
+# d'internet, ni l'API server.
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace portfolio --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: agent
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent
+  ingress:
+    # API de la home : seul client du chat, elle porte la limite par visiteur.
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: home
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Devbox (ns dev, repo talos) : poser une question en direct (curl -N …/ask).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: dev
+            k8s:app: devbox
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Prometheus (kps) : GET /metrics (podmonitor.yaml).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+  egress:
+    # DNS, inspecté par le proxy DNS de Cilium (requis par toFQDNs ci-dessous).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    # LLM : passerelle vers l'Ollama du PC (repo talos, kube/systems/ollama/ollama-pc.yaml ; pas de
+    # CNP d'entrée dans le ns ollama).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ollama
+            k8s:app: ollama-pc-http
+      toPorts:
+        - ports:
+            - port: "11434"
+              protocol: TCP
+    # API Claude (fournisseur de repli) : seules les IP résolues pour ce nom sont autorisées.
+    - toFQDNs:
+        - matchName: api.anthropic.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    # Serveurs MCP. Port du conteneur : Cilium filtre après la traduction du Service.
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: mcp-fuel
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: legidata
+            app.kubernetes.io/name: legidata-mcp
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Langfuse : export OTLP des traces (web, port du conteneur).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: langfuse
+            app.kubernetes.io/name: langfuse
+            app.kubernetes.io/component: web
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP

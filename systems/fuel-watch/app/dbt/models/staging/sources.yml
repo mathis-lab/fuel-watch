@@ -1,0 +1,33 @@
+version: 2
+
+sources:
+  - name: raw_fuel
+    description: >
+      Open data prix-carburants (prix-carburants.gouv.fr, licence ouverte Etalab 2.0) tel que
+      publié, chargé par `fuelwatch` (app/src/fuelwatch/db.py).
+    tables:
+      - name: station
+        description: Dernière description connue de chaque point de vente.
+      - name: prix
+        description: >
+          Un changement de prix publié. `maj` en heure de Paris sans fuseau, `valeur` texte
+          publié (euros, ou millièmes dans les fichiers anciens).
+      - name: rupture
+      - name: fermeture
+  - name: meta
+    tables:
+      - name: import_run
+        description: Journal des chargements (un fichier = une ligne).
+  - name: raw_ext
+    description: >
+      Données externes de la prévision, telles que publiées, chargées par `fuelwatch exogenes`
+      (app/src/fuelwatch/exogenes.py).
+    tables:
+      - name: brent
+        description: Brent daté (EIA, série RBRTE), dollars par baril. Mis à jour chaque semaine.
+      - name: eurusd
+        description: Taux de référence BCE, dollars pour un euro, jours ouvrés.
+      - name: vacances
+        description: >
+          Calendrier scolaire de l'Éducation nationale, une ligne par vacance, académie et
+          population ; horodatages UTC de minuit heure de Paris.

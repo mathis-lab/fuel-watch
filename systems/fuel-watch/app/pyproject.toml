@@ -1,0 +1,59 @@
+# Fuel Watch : ingestion de l'open data prix-carburants + projet dbt (CronJobs du ns portfolio).
+# Projet uv autonome (le reste du repo est un workspace npm) :
+#   uv sync                         # venv de dev (dépendances + outils)
+#   uv run fuelwatch --help
+[project]
+name = "fuelwatch"
+version = "0.1.0"
+description = "Fuel Watch : prix des carburants (open data officiel) → PostgreSQL + dbt"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "dbt-core==1.12.6",
+    "dbt-postgres==1.11.0",
+    "httpx==0.28.1",
+    "lxml==6.1.3",
+    "psycopg[binary]==3.3.6",
+    "pydantic-settings==2.16.1",
+    "typer==0.27.3",
+    "xlrd==2.0.2",
+]
+
+[project.scripts]
+fuelwatch = "fuelwatch.cli:app"
+
+[dependency-groups]
+dev = [
+    "mypy==2.4.0",
+    "pytest==9.1.1",
+    "ruff==0.17.2",
+    "types-pyyaml==6.0.12.20260408",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fuelwatch"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+packages = ["fuelwatch"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["lxml.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+pythonpath = ["."]

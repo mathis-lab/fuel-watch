@@ -1,0 +1,14 @@
+# Lu avec --profiles-dir dbt ; tout vient de l'environnement. `fuelwatch dbt|instantane|quotidien`
+# remplit PG* depuis FUELWATCH_DATABASE_URL (Secret CNPG en cluster).
+fuelwatch:
+  target: default
+  outputs:
+    default:
+      type: postgres
+      host: "{{ env_var('PGHOST', 'localhost') }}"
+      port: "{{ env_var('PGPORT', '5432') | as_number }}"
+      user: "{{ env_var('PGUSER', 'fuelwatch') }}"
+      password: "{{ env_var('PGPASSWORD', 'fuelwatch') }}"
+      dbname: "{{ env_var('PGDATABASE', 'fuelwatch') }}"
+      schema: public
+      threads: 4

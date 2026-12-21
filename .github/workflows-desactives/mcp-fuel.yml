@@ -1,0 +1,159 @@
+# CI/CD du serveur MCP Fuel Watch (systems/mcp-fuel/).
+#
+#   check   : ESLint, Prettier, tsc, codegen à jour (schéma de la home ↔ types commités), Vitest
+#             (serveur MCP de bout en bout contre une fausse API de la home), build
+#   image   : ghcr.io/mathis-lab/portfolio-mcp-fuel:latest | :sha-<commit> (poussée sur main seulement)
+#   diff    : PR → `kubectl diff -k systems/mcp-fuel` contre le cluster (lecture seule, via le tailnet)
+#   deploy  : main → `kubectl apply -k systems/mcp-fuel` avec l'image sha-<commit>. Le merge de la PR
+#             (après lecture de son `kubectl diff`) vaut validation (règle n°1 du repo talos)
+#
+# Accès cluster : .github/actions/tailnet-kubectl (identité fédérée Tailscale, tag:ci,
+# droits bornés au ns portfolio). Mise en place : systems/README.md § CI.
+name: mcp-fuel
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - systems/mcp-fuel/**
+      # Le schéma de la home est la source des types du serveur (codegen).
+      - systems/home/app/api/schema.graphql
+      - package.json
+      - package-lock.json
+      - tsconfig.base.json
+      - eslint.config.js
+      - .prettierrc.json
+      - .prettierignore
+      - .github/workflows/mcp-fuel.yml
+      - .github/actions/tailnet-kubectl/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Une PR annule son run précédent ; main ne s'annule jamais (un deploy ne s'interrompt pas).
+concurrency:
+  group: mcp-fuel-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Même Node que l'image (systems/mcp-fuel/app/Dockerfile).
+    container: node:24.22.1
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck -w systems/mcp-fuel/app
+      - name: codegen à jour
+        run: |
+          npm run codegen -w systems/mcp-fuel/app
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git diff --exit-code -- systems/mcp-fuel/app \
+            || { echo "::error::types GraphQL périmés : lancer npm run codegen et commiter"; exit 1; }
+      - run: npm test -w systems/mcp-fuel/app
+      - run: npm run build -w systems/mcp-fuel/app
+
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - uses: docker/login-action@v4.6.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/portfolio-mcp-fuel
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: systems/mcp-fuel/app/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.repository == 'mathis-lab/fuel-watch' && (github.event_name != 'pull_request') }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=mcp-fuel
+          cache-to: type=gha,mode=max,scope=mcp-fuel
+
+  # Aperçu de ce qu'un merge changerait dans le cluster (server-side dry-run, rien n'est écrit).
+  diff:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Tant que l'identité fédérée Tailscale n'est pas configurée (systems/README.md § CI),
+      # le diff est sauté avec un avertissement plutôt que de mettre la PR en échec.
+      - id: ts
+        name: accès tailnet configuré ?
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        run: |
+          if [ -n "$TS_OAUTH_CLIENT_ID" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::secrets TS_OAUTH_CLIENT_ID / TS_AUDIENCE absents : kubectl diff sauté"; fi
+      - uses: actions/checkout@v7.0.1
+        if: steps.ts.outputs.ready == 'true'
+      - uses: ./.github/actions/tailnet-kubectl
+        if: steps.ts.outputs.ready == 'true'
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      - name: kubectl diff
+        if: steps.ts.outputs.ready == 'true'
+        run: |
+          set +e
+          kubectl diff -k systems/mcp-fuel | tee "$RUNNER_TEMP/diff.txt"
+          rc=${PIPESTATUS[0]}
+          { echo '### `kubectl diff -k systems/mcp-fuel`'; echo '```diff'; cat "$RUNNER_TEMP/diff.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 0 = aucun écart, 1 = écarts (normal sur une PR), >1 = erreur
+          [ "$rc" -le 1 ]
+
+  deploy:
+    needs: image
+    # Copie publique : le déploiement ne tourne que depuis le dépôt privé.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'mathis-lab/fuel-watch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-mcp-fuel
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/tailnet-kubectl
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      # Image du commit déployé (même tag que le job image : sha-<7 caractères>)
+      - name: tag de l'image
+        run: |
+          sed -i "s/newTag: latest/newTag: sha-${GITHUB_SHA::7}/" systems/mcp-fuel/kustomization.yaml
+          grep -n newTag systems/mcp-fuel/kustomization.yaml
+      - name: kubectl diff
+        run: kubectl diff -k systems/mcp-fuel || [ $? -eq 1 ]
+      - name: kubectl apply
+        run: kubectl apply -k systems/mcp-fuel
+      - name: vérifier
+        run: kubectl rollout status deploy/mcp-fuel --timeout=5m

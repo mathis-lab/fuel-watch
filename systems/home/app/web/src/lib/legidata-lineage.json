@@ -1,0 +1,843 @@
+{
+  "source": {
+    "repo": "mathis-lab/legidata-opendata",
+    "commit": "85e365c",
+    "date": "2026-10-26"
+  },
+  "counts": {
+    "staging": 19,
+    "intermediate": 6,
+    "marts": 9,
+    "genericTests": 43,
+    "singularTests": 3,
+    "warnTests": 4
+  },
+  "singular": [
+    {
+      "name": "amendements_relies_a_leur_alinea",
+      "text": "Part des amendements qui citent un alinéa d'un texte archivé et retrouvent cet alinéa dans marts.alinea. Avertit sous 60 % : découpage des pages ou numérotation à revoir.",
+      "severity": "warn"
+    },
+    {
+      "name": "lois_promulguees_reliees_au_jo",
+      "text": "Part des dossiers promulgués depuis 1990 (fonds JORF complet) reliés à leur loi au JO. Avertit sous 90 % : signe d'un format de NOR ou de numéro qui a changé dans une source.",
+      "severity": "warn"
+    },
+    {
+      "name": "scrutins_amendements_relies",
+      "text": "Part des scrutins sur un amendement reliés à au moins un amendement, par assemblée, là où les amendements sont en base (même législature AN, même session Sénat). Avertit sous 80 % : lecture de l'objet AN ou correspondance des numéros Sénat à revoir.",
+      "severity": "warn"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "raw_an",
+      "label": "raw_an.document",
+      "text": "Une ligne par objet AN (dossier, acte, amendement, scrutin, acteur, organe) avec son XML d'origine, découpé en flux depuis les zips.",
+      "path": "kube/systems/pipeline/app/src/legidata/an.py",
+      "layer": "raw",
+      "kind": "schéma brut",
+      "reads": [],
+      "tests": []
+    },
+    {
+      "id": "raw_dosleg",
+      "label": "raw_senat.dosleg_* (13)",
+      "text": "Tables de la base Dosleg du Sénat (dossiers, lectures, séances, scrutins publics et votes), recréées depuis son pg_dump sans l'exécuter.",
+      "path": "kube/systems/pipeline/app/dbt/models/sources/_sources.yml",
+      "layer": "raw",
+      "kind": "schéma brut",
+      "reads": [],
+      "tests": []
+    },
+    {
+      "id": "raw_ameli",
+      "label": "raw_senat.ameli_* (10)",
+      "text": "Tables de la base Ameli (amendements du Sénat) : amendements, textes, sorts, avis, groupes, signataires.",
+      "path": "kube/systems/pipeline/app/dbt/models/sources/_sources.yml",
+      "layer": "raw",
+      "kind": "schéma brut",
+      "reads": [],
+      "tests": []
+    },
+    {
+      "id": "raw_dila",
+      "label": "raw_dila.document",
+      "text": "Un fichier XML des fonds JORF, LEGI et DOLE par ligne : dernier dump global puis ses deltas, dans l'ordre.",
+      "path": "kube/systems/pipeline/app/src/legidata/dila.py",
+      "layer": "raw",
+      "kind": "schéma brut",
+      "reads": [],
+      "tests": []
+    },
+    {
+      "id": "raw_bloc",
+      "label": "raw_textes.bloc",
+      "text": "Pages des textes amendés découpées en blocs dans l'ordre de lecture, sans aucune interprétation.",
+      "path": "kube/systems/pipeline/app/src/legidata/pages.py",
+      "layer": "raw",
+      "kind": "schéma brut",
+      "reads": [],
+      "tests": []
+    },
+    {
+      "id": "raw_page",
+      "label": "raw_textes.page",
+      "text": "Une ligne par page de texte archivée (AN et Sénat).",
+      "path": "kube/systems/pipeline/app/src/legidata/pages.py",
+      "layer": "raw",
+      "kind": "schéma brut",
+      "reads": [],
+      "tests": []
+    },
+    {
+      "id": "meta",
+      "label": "meta.import_run",
+      "text": "Journal de chaque chargement : source, fichier de l'archive, statut, lignes chargées, début et fin.",
+      "path": "kube/systems/pipeline/app/src/legidata/sql/001_init.sql",
+      "layer": "raw",
+      "kind": "schéma brut",
+      "reads": [],
+      "tests": []
+    },
+    {
+      "id": "stg_an__actes",
+      "layer": "staging",
+      "label": "stg_an__actes",
+      "kind": "table",
+      "text": "Actes législatifs des dossiers AN, à tous les niveaux (étape, sous-étape, dépôt, décision, promulgation…). code_acte donne la position : AN1, AN1-COM-FOND, PROM-PUB… Un acte peut figurer dans deux dossiers (décision ou vote communs, ~150 cas) : la clé est le couple (dossier, acte).",
+      "reads": [
+        "raw_an"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__actes.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_an__acteurs",
+      "layer": "staging",
+      "label": "stg_an__acteurs",
+      "kind": "table",
+      "text": "Députés et autres acteurs de l'AN : nom d'usage des auteurs d'amendements.",
+      "reads": [
+        "raw_an"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__acteurs.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_an__amendements",
+      "layer": "staging",
+      "label": "stg_an__amendements",
+      "kind": "table",
+      "text": "Amendements déposés à l'AN (séance et commissions) : sort, auteur, division visée, texte. Le schéma de la 14e législature diffère (identifiant/saisine, sort/sortEnSeance, corps sans contenuAuteur) : chaque colonne lit le premier des chemins qui existe.",
+      "reads": [
+        "raw_an"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__amendements.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_an__dossiers",
+      "layer": "staging",
+      "label": "stg_an__dossiers",
+      "kind": "table",
+      "text": "Dossiers législatifs de l'AN (un par uid). Un dossier figure dans le jeu de chaque législature où il a vécu : on garde la version du jeu le plus récent.",
+      "reads": [
+        "raw_an"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__dossiers.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_an__organes",
+      "layer": "staging",
+      "label": "stg_an__organes",
+      "kind": "table",
+      "text": "Organes de l'AN (groupes politiques, commissions…) : libellés des références d'amendements.",
+      "reads": [
+        "raw_an"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__organes.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_an__scrutins",
+      "layer": "staging",
+      "label": "stg_an__scrutins",
+      "kind": "table",
+      "text": "Scrutins publics de l'AN (séance) : objet, sort, décompte. Seul un vote public (scrutin ordinaire ou solennel, motion…) a un scrutin : un vote à main levée n'en laisse aucun. Le dossier n'est renseigné dans l'objet qu'à partir de la 17e législature.",
+      "reads": [
+        "raw_an"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__scrutins.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_an__textes",
+      "layer": "staging",
+      "label": "stg_an__textes",
+      "kind": "table",
+      "text": "Documents AN (projets, propositions, textes adoptés, rapports…) et leur dossier.",
+      "reads": [
+        "raw_an"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__textes.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_an__votes",
+      "layer": "staging",
+      "label": "stg_an__votes",
+      "kind": "table",
+      "text": "Votes nominatifs des scrutins de l'AN : un député, sa position, son groupe au moment du vote. Les listes « mise au point » (intentions rectifiées après coup) ne sont pas lues : elles ne changent pas le résultat proclamé.",
+      "reads": [
+        "raw_an"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__votes.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_an__seance_dossiers",
+      "layer": "staging",
+      "label": "stg_an__seance_dossiers",
+      "kind": "table",
+      "text": "Dossiers inscrits à l'ordre du jour de chaque séance de l'AN qui a eu un scrutin (réunions, points de l'ordre du jour) : départagent les amendements de même numéro.",
+      "reads": [
+        "raw_an",
+        "stg_an__scrutins"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_an__seance_dossiers.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_senat__dossiers",
+      "layer": "staging",
+      "label": "stg_senat__dossiers",
+      "kind": "vue",
+      "text": "Dossiers législatifs du Sénat (Dosleg `loi`) : un par signet. Les colonnes char(n) de Dosleg sont complétées d'espaces : trim partout.",
+      "reads": [
+        "raw_dosleg"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_senat__dossiers.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_senat__lectures",
+      "layer": "staging",
+      "label": "stg_senat__lectures",
+      "kind": "vue",
+      "text": "Passages d'un dossier devant une assemblée (Dosleg lecass), dans l'ordre de la navette. codass : S Sénat, A Assemblée nationale, C commission mixte paritaire… Séances : date_seance.lecidt porte l'identifiant du passage (lecass.lecassidt).",
+      "reads": [
+        "raw_dosleg"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_senat__lectures.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_senat__scrutins",
+      "layer": "staging",
+      "label": "stg_senat__scrutins",
+      "kind": "table",
+      "text": "Scrutins publics du Sénat (Dosleg scr) et la lecture où ils ont eu lieu. date_seance.lecidt porte l'identifiant d'un passage (lecass.lecassidt), pas d'une lecture. Décompte : celui proclamé en séance (colonnes *sea), sinon celui après rectification. Les intitulés gardent des caractères Windows-1252 mal convertis (U+0092 pour ’…) : remplacés.",
+      "reads": [
+        "raw_dosleg"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_senat__scrutins.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_senat__votes",
+      "layer": "staging",
+      "label": "stg_senat__votes",
+      "kind": "table",
+      "text": "Votes des sénateurs à chaque scrutin public (Dosleg votsen) : position, statut (congé, président de séance, membre du Gouvernement…), délégation.",
+      "reads": [
+        "raw_dosleg"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_senat__votes.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_senat__amendements",
+      "layer": "staging",
+      "label": "stg_senat__amendements",
+      "kind": "vue",
+      "text": "Amendements déposés au Sénat (Ameli) : sort, avis, premier signataire, subdivision visée, texte. Le texte amendé donne le dossier.",
+      "reads": [
+        "raw_ameli"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_senat__amendements.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_senat__senateurs",
+      "layer": "staging",
+      "label": "stg_senat__senateurs",
+      "kind": "vue",
+      "text": "Sénateurs (Ameli sen_ameli) : nom et groupe actuel, par matricule (celui des votes). Le groupe n'est pas daté : c'est le dernier connu, pas forcément celui du jour du vote.",
+      "reads": [
+        "raw_ameli"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_senat__senateurs.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_dila__dole",
+      "layer": "staging",
+      "label": "stg_dila__dole",
+      "kind": "table",
+      "text": "Dossiers législatifs de Légifrance (fonds DOLE) : la loi publiée (ID_TEXTE_1) et son échéancier d'application.",
+      "reads": [
+        "raw_dila"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_dila__dole.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_dila__jorf_lois",
+      "layer": "staging",
+      "label": "stg_dila__jorf_lois",
+      "kind": "table",
+      "text": "Lois publiées au Journal officiel (fonds JORF, version du texte). Lecture par regex du XML gardé en texte : le filtre sur l'id et le chemin réduit d'abord les ~12 M fichiers.",
+      "reads": [
+        "raw_dila"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_dila__jorf_lois.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_dila__legi_lois",
+      "layer": "staging",
+      "label": "stg_dila__legi_lois",
+      "kind": "table",
+      "text": "Lois consolidées (fonds LEGI, version du texte) : un LEGITEXT par loi, relié à sa publication au JO par CID (= JORFTEXT d'origine).",
+      "reads": [
+        "raw_dila"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_dila__legi_lois.sql",
+      "tests": []
+    },
+    {
+      "id": "stg_textes__blocs",
+      "layer": "staging",
+      "label": "stg_textes__blocs",
+      "kind": "vue",
+      "text": "Blocs des pages de textes (AN et Sénat), avec ce que leur texte dit d'eux : titre d'article, coupure (titre, chapitre… ou fin du dispositif), mention entre parenthèses, pastille. Un bloc de titre ou de coupure n'est reconnu que s'il est seul dans son bloc : « Le chapitre II est ainsi modifié » reste un alinéa.",
+      "reads": [
+        "raw_bloc"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/staging/stg_textes__blocs.sql",
+      "tests": []
+    },
+    {
+      "id": "int_promulgations",
+      "layer": "intermediate",
+      "label": "int_promulgations",
+      "kind": "vue",
+      "text": "Loi promulguée de chaque dossier, telle que donnée par l'AN (acte PROM-PUB) ou le Sénat.",
+      "reads": [
+        "int_dossiers",
+        "stg_an__actes",
+        "stg_senat__dossiers"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/intermediate/int_promulgations.sql",
+      "tests": []
+    },
+    {
+      "id": "int_dossier_liens",
+      "layer": "intermediate",
+      "label": "int_dossier_liens",
+      "kind": "vue",
+      "text": "Correspondances dossier AN ↔ dossier Sénat, de deux sources indépendantes : * l'AN donne l'URL du dossier Sénat (senatChemin → signet) ; * le Sénat donne l'URL du dossier AN (uid DLR… ou titreChemin + législature). On ne garde qu'un partenaire de chaque côté : d'abord le lien confirmé par les deux sources, puis la législature AN la plus récente.",
+      "reads": [
+        "stg_an__dossiers",
+        "stg_senat__dossiers"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/intermediate/int_dossier_liens.sql",
+      "tests": []
+    },
+    {
+      "id": "int_dossiers",
+      "layer": "intermediate",
+      "label": "int_dossiers",
+      "kind": "vue",
+      "text": "Clé unifiée des dossiers : un dossier AN (avec son pendant Sénat s'il est relié), ou un dossier Sénat sans pendant AN. dossier_id = uid AN (DLR…) sinon signet Sénat (ppl24-026).",
+      "reads": [
+        "int_dossier_liens",
+        "stg_an__dossiers",
+        "stg_senat__dossiers"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/intermediate/int_dossiers.sql",
+      "tests": []
+    },
+    {
+      "id": "int_scrutin_amendements",
+      "layer": "intermediate",
+      "label": "int_scrutin_amendements",
+      "kind": "table",
+      "text": "Amendements mis aux voix par chaque scrutin public. Sénat : la source donne les numéros (Dosleg amescr) ; parmi les amendements de ce numéro dans le dossier, déposés avant le scrutin, on garde celui du texte le plus récent. AN : aucun lien publié, les numéros sont lus dans l'objet (« l'amendement n° 5 de Mme X à l'article 2… », « les amendements n° 1 de M. A et n° 102 de M. B… », « n° II-848 » en loi de finances), avant la première préposition qui introduit la cible (à, après, avant, au) : le n° de l'amendement sous-amendé n'est pas pris. Parmi les amendements de séance (organe AN, ou l'assemblée elle-même en 14e législature) de ce numéro dans la législature, il faut un indice : même dossier (objet ou ordre du jour de la séance) ou sort daté du jour du scrutin ; on garde le seul candidat qui a le meilleur indice. Les « amendements identiques suivants » ne sont pas numérotés dans l'objet : non reliés. En 14e législature, ni dossier dans l'objet, ni ordre du jour, ni date de sort : peu de liens.",
+      "reads": [
+        "raw_dosleg",
+        "stg_an__amendements",
+        "stg_an__organes",
+        "stg_an__scrutins",
+        "stg_an__seance_dossiers",
+        "stg_an__textes",
+        "stg_senat__amendements",
+        "stg_senat__scrutins"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/intermediate/int_scrutin_amendements.sql",
+      "tests": []
+    },
+    {
+      "id": "int_loi_dossiers",
+      "layer": "intermediate",
+      "label": "int_loi_dossiers",
+      "kind": "vue",
+      "text": "Loi publiée au JO (JORFTEXT) ↔ dossier parlementaire : par NOR, sinon par numéro de loi, sinon par le JORFTEXT cité par le Sénat. Un dossier et une loi au plus de chaque côté.",
+      "reads": [
+        "int_promulgations",
+        "stg_dila__jorf_lois"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/intermediate/int_loi_dossiers.sql",
+      "tests": []
+    },
+    {
+      "id": "int_textes__alineas",
+      "layer": "intermediate",
+      "label": "int_textes__alineas",
+      "kind": "table",
+      "text": "Alinéas de chaque article des textes archivés. Un article va de son titre au titre suivant ou à la première coupure (titre, chapitre, fin du dispositif). Numérotation : la pastille du Sénat quand la page en a, sinon le rang du bloc dans l'article (mentions exclues). Un article présent deux fois dans une page (exposé des motifs puis dispositif) : la dernière occurrence, celle du dispositif, est gardée.",
+      "reads": [
+        "stg_textes__blocs"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/intermediate/int_textes__alineas.sql",
+      "tests": []
+    },
+    {
+      "id": "amendement",
+      "layer": "marts",
+      "label": "marts.amendement",
+      "kind": "table",
+      "text": "Amendements des deux assemblées : sort, auteur, groupe, division visée et texte (dispositif et exposé en HTML, tels que publiés). Pas de votes nominatifs en commission.",
+      "reads": [
+        "int_dossiers",
+        "stg_an__acteurs",
+        "stg_an__amendements",
+        "stg_an__organes",
+        "stg_an__textes",
+        "stg_senat__amendements"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/amendement.sql",
+      "doc": "Amendements AN et Sénat. dossier_id est vide quand le texte amendé n'est pas rattaché à un dossier dans la source. ordre = numéro d'ordre (tri naturel), parent_id = amendement sous-amendé (AN), dispositif / expose = HTML publié par la source.",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "amendement_id",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "amendement_id",
+          "severity": "error"
+        },
+        {
+          "kind": "relationships",
+          "column": "dossier_id",
+          "to": "dossier",
+          "severity": "error"
+        },
+        {
+          "kind": "accepted_values",
+          "column": "assemblee",
+          "severity": "error"
+        },
+        {
+          "kind": "singulier",
+          "name": "amendements_relies_a_leur_alinea",
+          "severity": "warn"
+        },
+        {
+          "kind": "singulier",
+          "name": "scrutins_amendements_relies",
+          "severity": "warn"
+        }
+      ]
+    },
+    {
+      "id": "etape",
+      "layer": "marts",
+      "label": "marts.etape",
+      "kind": "table",
+      "text": "Étapes de la navette de chaque dossier : vues de l'AN (actes de premier niveau, dates tirées de leurs sous-actes) et du Sénat (passages devant chaque assemblée).",
+      "reads": [
+        "int_dossiers",
+        "stg_an__actes",
+        "stg_senat__lectures"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/etape.sql",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "etape_id",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "etape_id",
+          "severity": "error"
+        },
+        {
+          "kind": "not_null",
+          "column": "dossier_id",
+          "severity": "error"
+        },
+        {
+          "kind": "relationships",
+          "column": "dossier_id",
+          "to": "dossier",
+          "severity": "error"
+        }
+      ]
+    },
+    {
+      "id": "dossier",
+      "layer": "marts",
+      "label": "marts.dossier",
+      "kind": "table",
+      "text": "Dossiers législatifs unifiés AN + Sénat : tout ce qui a été déposé, voté ou non.",
+      "reads": [
+        "int_dossiers",
+        "int_loi_dossiers",
+        "int_promulgations",
+        "stg_an__actes",
+        "stg_an__dossiers",
+        "stg_senat__dossiers",
+        "stg_senat__lectures"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/dossier.sql",
+      "doc": "Un dossier législatif, AN et Sénat réunis. dossier_id = uid AN (DLR…) si le dossier existe à l'AN, sinon le signet Sénat. lien_an_senat dit qui confirme la correspondance (an, senat, ou an+senat).",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "dossier_id",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "dossier_id",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "dossier_an_uid",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "senat_signet",
+          "severity": "error"
+        },
+        {
+          "kind": "accepted_values",
+          "column": "statut",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "jorftext_id",
+          "severity": "error"
+        },
+        {
+          "kind": "relationships",
+          "column": "jorftext_id",
+          "to": "loi",
+          "severity": "error"
+        },
+        {
+          "kind": "singulier",
+          "name": "lois_promulguees_reliees_au_jo",
+          "severity": "warn"
+        }
+      ]
+    },
+    {
+      "id": "scrutin_amendement",
+      "layer": "marts",
+      "label": "marts.scrutin_amendement",
+      "kind": "table",
+      "text": "Amendements mis aux voix par chaque scrutin (int_scrutin_amendements) ; indice dit d'où vient le lien : source (Sénat), dossier ou date (lus dans l'objet du scrutin AN).",
+      "reads": [
+        "amendement",
+        "int_scrutin_amendements",
+        "scrutin"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/scrutin_amendement.sql",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "scrutin_id",
+          "severity": "error"
+        },
+        {
+          "kind": "relationships",
+          "column": "scrutin_id",
+          "to": "scrutin",
+          "severity": "error"
+        },
+        {
+          "kind": "not_null",
+          "column": "amendement_id",
+          "severity": "error"
+        },
+        {
+          "kind": "relationships",
+          "column": "amendement_id",
+          "to": "amendement",
+          "severity": "error"
+        },
+        {
+          "kind": "accepted_values",
+          "column": "indice",
+          "severity": "error"
+        },
+        {
+          "kind": "singulier",
+          "name": "scrutins_amendements_relies",
+          "severity": "warn"
+        }
+      ]
+    },
+    {
+      "id": "vote",
+      "layer": "marts",
+      "label": "marts.vote",
+      "kind": "table",
+      "text": "Vote de chaque élu à chaque scrutin public. Groupe : celui du jour du vote à l'AN, le dernier connu au Sénat (Ameli ne date pas les appartenances). Scrutins AN « dissidents » (14e législature) : seuls les élus qui s'écartent de leur groupe y figurent.",
+      "reads": [
+        "stg_an__acteurs",
+        "stg_an__organes",
+        "stg_an__votes",
+        "stg_senat__senateurs",
+        "stg_senat__votes"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/vote.sql",
+      "doc": "Position de chaque élu à chaque scrutin public (elu_id = an:PA… ou senat:<matricule>).",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "scrutin_id",
+          "severity": "error"
+        },
+        {
+          "kind": "relationships",
+          "column": "scrutin_id",
+          "to": "scrutin",
+          "severity": "error"
+        },
+        {
+          "kind": "not_null",
+          "column": "elu_id",
+          "severity": "error"
+        },
+        {
+          "kind": "accepted_values",
+          "column": "position",
+          "severity": "warn"
+        }
+      ]
+    },
+    {
+      "id": "scrutin",
+      "layer": "marts",
+      "label": "marts.scrutin",
+      "kind": "table",
+      "text": "Scrutins publics des deux assemblées : objet, sort, décompte, dossier. objet_type range l'objet (amendement, article, ensemble d'un texte, motion, autre) d'après son intitulé. Dossier AN : celui de l'objet (17e législature), sinon celui des amendements reliés, sinon le seul dossier à l'ordre du jour de la séance.",
+      "reads": [
+        "amendement",
+        "int_dossiers",
+        "int_scrutin_amendements",
+        "stg_an__scrutins",
+        "stg_an__seance_dossiers",
+        "stg_senat__scrutins",
+        "stg_senat__votes"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/scrutin.sql",
+      "doc": "Scrutins publics de séance, AN (14e législature →) et Sénat (session 2006 →). Un vote à main levée n'a pas de scrutin, et les commissions ne publient aucun vote nominatif. scrutin_id = an:<uid> ou senat:<session>-<numéro>.",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "scrutin_id",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "scrutin_id",
+          "severity": "error"
+        },
+        {
+          "kind": "not_null",
+          "column": "assemblee",
+          "severity": "error"
+        },
+        {
+          "kind": "accepted_values",
+          "column": "assemblee",
+          "severity": "error"
+        },
+        {
+          "kind": "accepted_values",
+          "column": "sort",
+          "severity": "error"
+        },
+        {
+          "kind": "accepted_values",
+          "column": "objet_type",
+          "severity": "error"
+        },
+        {
+          "kind": "relationships",
+          "column": "dossier_id",
+          "to": "dossier",
+          "severity": "error"
+        },
+        {
+          "kind": "singulier",
+          "name": "scrutins_amendements_relies",
+          "severity": "warn"
+        }
+      ]
+    },
+    {
+      "id": "loi",
+      "layer": "marts",
+      "label": "marts.loi",
+      "kind": "table",
+      "text": "Lois publiées au JO, avec leur dossier parlementaire, leur version consolidée (LEGI) et leur dossier Légifrance (DOLE).",
+      "reads": [
+        "int_loi_dossiers",
+        "stg_dila__dole",
+        "stg_dila__jorf_lois",
+        "stg_dila__legi_lois"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/loi.sql",
+      "doc": "Lois publiées au JO, reliées à leur dossier, leur version LEGI et leur DOLE.",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "jorftext_id",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "jorftext_id",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "dossier_id",
+          "severity": "error"
+        },
+        {
+          "kind": "relationships",
+          "column": "dossier_id",
+          "to": "dossier",
+          "severity": "error"
+        }
+      ]
+    },
+    {
+      "id": "alinea",
+      "layer": "marts",
+      "label": "marts.alinea",
+      "kind": "table",
+      "text": "Texte des articles amendés, alinéa par alinéa, tel que la page du texte le publie (www.assemblee-nationale.fr, www.senat.fr). Un amendement s'y rattache par (assemblee, texte_cle, division = article, alinea).",
+      "reads": [
+        "int_textes__alineas",
+        "raw_page"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/alinea.sql",
+      "doc": "Alinéas des articles des textes amendés, tels que publiés sur www.assemblee-nationale.fr et www.senat.fr. article = libellé harmonisé (division_lisible), comme amendement.division ; alinea = pastille du Sénat, sinon rang dans l'article. Unicité (assemblee, texte_cle, article, alinea) garantie par l'index unique du modèle.",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "assemblee",
+          "severity": "error"
+        },
+        {
+          "kind": "accepted_values",
+          "column": "assemblee",
+          "severity": "error"
+        },
+        {
+          "kind": "not_null",
+          "column": "texte_cle",
+          "severity": "error"
+        },
+        {
+          "kind": "not_null",
+          "column": "article",
+          "severity": "error"
+        },
+        {
+          "kind": "not_null",
+          "column": "alinea",
+          "severity": "error"
+        },
+        {
+          "kind": "not_null",
+          "column": "texte",
+          "severity": "error"
+        },
+        {
+          "kind": "singulier",
+          "name": "amendements_relies_a_leur_alinea",
+          "severity": "warn"
+        }
+      ]
+    },
+    {
+      "id": "import_status",
+      "layer": "marts",
+      "label": "marts.import_status",
+      "kind": "vue",
+      "text": "Dernier chargement réussi par source : lu par l'API (/api/imports) et base des alertes « aucun delta depuis N jours ». Vue : toujours à jour sans relancer dbt.",
+      "reads": [
+        "meta"
+      ],
+      "path": "kube/systems/pipeline/app/dbt/models/marts/import_status.sql",
+      "tests": [
+        {
+          "kind": "not_null",
+          "column": "source",
+          "severity": "error"
+        },
+        {
+          "kind": "unique",
+          "column": "source",
+          "severity": "error"
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "layer": "api",
+      "label": "API FastAPI",
+      "kind": "service",
+      "text": "Lit les seuls marts avec le rôle legidata_api, en lecture seule. Sert le front Preact, le serveur MCP de Legidata et les chiffres de cette page.",
+      "reads": [
+        "alinea",
+        "amendement",
+        "dossier",
+        "etape",
+        "import_status",
+        "loi",
+        "scrutin",
+        "scrutin_amendement",
+        "vote"
+      ],
+      "path": "kube/systems/pipeline/app/src/legidata/sql/001_init.sql",
+      "tests": []
+    }
+  ]
+}

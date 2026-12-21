@@ -1,0 +1,151 @@
+# Isolation réseau de Fuel Watch — CiliumNetworkPolicy (default-deny + allowlist).
+#
+# Jobs (instantane, quotidien) : aucune entrée. Sortie : DNS, Postgres, et HTTPS vers les seules
+# sources officielles, par nom (toFQDNs : le proxy DNS de Cilium n'autorise que les IP résolues
+# pour ces noms) : l'open data prix-carburants et, pour la prévision, EIA, BCE et Éducation
+# nationale. Même liste que OFFICIAL_HOSTS (app/src/fuelwatch/archive.py) et exogenes.HOSTS
+# (vérifié par app/tests/test_archive.py), qui refusent aussi toute redirection ailleurs.
+#
+# Postgres : entrée depuis les jobs, la prévision (../fuel-forecast), la home (rôle fuel_home, lecture des marts), l'opérateur
+# CNPG, Prometheus, le kubelet et les autres instances.
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace portfolio --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fuel-watch-jobs
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: fuel-watch-jobs
+  ingress:
+    - {} # règle vide : aucune entrée autorisée (active le default-deny en entrée)
+  egress:
+    # DNS, inspecté par le proxy DNS de Cilium (requis par toFQDNs ci-dessous)
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: fuel-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - toFQDNs:
+        - matchName: donnees.roulez-eco.fr
+        # données externes de la prévision (app/src/fuelwatch/exogenes.py)
+        - matchName: www.eia.gov
+        - matchName: data-api.ecb.europa.eu
+        - matchName: data.education.gouv.fr
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fuel-pg
+spec:
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: fuel-pg
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: fuel-watch-jobs
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # Prévision (../fuel-forecast) : lit les marts, écrit le schéma forecast
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: fuel-forecast-jobs
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # API de la home (systems/home) : sa CNP autorise la sortie correspondante
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: home
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # Opérateur CloudNativePG : statut des instances (8000) et connexions d'administration
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cnpg-system
+            app.kubernetes.io/name: cloudnative-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP
+    # Prometheus (kps)
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9187"
+              protocol: TCP
+    # Sondes du kubelet (startup / liveness / readiness sur 8000)
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Entre instances (réplication) — utile une fois instances > 1
+    - fromEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: fuel-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    # API server seulement, port 6443 (l'instance manager pilote le pod via l'API)
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: fuel-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP

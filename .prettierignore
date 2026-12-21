@@ -1,0 +1,4 @@
+**/__generated__/
+**/src/gql/
+package-lock.json
+systems/home/app/web/src/lib/legidata-*.json

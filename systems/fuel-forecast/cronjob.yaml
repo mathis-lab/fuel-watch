@@ -1,0 +1,76 @@
+# Prévision J+1..J+7 : chaque matin, après le passage quotidien de Fuel Watch (6 h 30), le
+# dernier jour complet est prévu par le modèle champion du registre MLflow ; le modèle est
+# réentraîné (backtest d'un an, publication d'une nouvelle version) quand le champion a plus de
+# 7 jours. Résultats dans le schéma `forecast` de fuel-pg, lus par la home.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fuel-forecast-quotidien
+  labels:
+    app.kubernetes.io/name: fuel-forecast-jobs
+    app.kubernetes.io/component: quotidien
+spec:
+  schedule: "30 8 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1 # écritures idempotentes (upsert par origine)
+      ttlSecondsAfterFinished: 259200 # Jobs finis (réussis ou en échec) purgés après 3 j
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fuel-forecast-jobs
+            app.kubernetes.io/component: quotidien
+        spec:
+          restartPolicy: Never
+          priorityClassName: systems-important
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: quotidien
+              image: ghcr.io/mathis-lab/portfolio-fuel-forecast # tag posé par kustomization.yaml
+              imagePullPolicy: IfNotPresent # tags sha-<commit> immuables
+              args: [fuelforecast, quotidien]
+              env:
+                # Rôle propriétaire `fuelwatch` (Secret généré par CloudNativePG) : lit les
+                # marts, écrit le schéma forecast.
+                - name: FUELFORECAST_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fuel-pg-app
+                      key: uri
+                - name: FUELFORECAST_MLFLOW_TRACKING_URI
+                  value: http://fuel-mlflow:5000
+                # Racine en lecture seule : fichiers temporaires de MLflow dans /tmp
+                - name: HOME
+                  value: /tmp
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  memory: 2Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: tmp
+              emptyDir: {}

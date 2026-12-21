@@ -1,0 +1,95 @@
+# Isolation réseau de la home — CiliumNetworkPolicy (default-deny + allowlist).
+# Entrée : le proxy de l'Ingress Tailscale de CE ns, la devbox et le navigateur MCP de talos
+# (ns dev, mcp-browser), le serveur MCP Fuel Watch (mcp-fuel) + les sondes du kubelet.
+# Sortie : DNS, la base Fuel Watch (fuel-pg, rôle fuel_home en lecture seule), l'API
+# Legidata (ns legidata) et l'agent du chat (../agent). Les autres sources des chiffres live (Prometheus) s'ajouteront ici une
+# par une, avec la CNP d'entrée correspondante côté source.
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace portfolio --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: home
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: home
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: tailscale
+            k8s:tailscale.com/managed: "true"
+            k8s:tailscale.com/parent-resource-ns: portfolio
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+    # Devbox (ns dev, repo talos) : tester l'API en direct.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: dev
+            k8s:app: devbox
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+    # Navigateur MCP (ns mcp-browser, repo talos) : Claude voit la home comme sur le tailnet.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: mcp-browser
+            app.kubernetes.io/name: playwright-mcp
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+    # Serveur MCP Fuel Watch (../mcp-fuel) : ses outils lisent /graphql.
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: mcp-fuel
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "4000"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    # Base Fuel Watch (systems/fuel-watch/networkpolicy.yaml autorise l'entrée correspondante)
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: fuel-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # API Legidata (repo mathis-lab/legidata-opendata, kube/systems/api/networkpolicy.yaml autorise
+    # l'entrée correspondante). Port du conteneur : Cilium filtre après la traduction du Service.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: legidata
+            app.kubernetes.io/name: legidata-api
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Agent du chat (../agent/networkpolicy.yaml autorise l'entrée correspondante).
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: agent
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP

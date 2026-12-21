@@ -1,0 +1,22 @@
+# Home portfolio : ce que le workflow .github/workflows/home.yml applique au merge sur main.
+#
+#   kubectl diff -k systems/home
+#   kubectl apply -k systems/home
+#
+# Image : `latest` ici ; le workflow remplace le tag par sha-<commit> avant d'appliquer,
+# pour que le cluster tourne exactement sur le commit déployé.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: portfolio
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: portfolio
+    includeSelectors: false
+    includeTemplates: true
+resources:
+  - deployment.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+images:
+  - name: ghcr.io/mathis-lab/portfolio-home
+    newTag: latest

@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: stg_station
+    columns:
+      - name: pdv_id
+        data_tests: [unique, not_null]
+  - name: stg_prix
+    columns:
+      - name: carburant
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Gazole, SP95, SP98, E10, E85, GPLc]
+              config:
+                severity: warn # un nouveau carburant publié se voit sans casser le run
+      - name: maj
+        data_tests: [not_null]
+  - name: stg_brent
+    columns:
+      - name: jour
+        data_tests: [unique, not_null]
+  - name: stg_eurusd
+    columns:
+      - name: jour
+        data_tests: [unique, not_null]
+  - name: stg_vacances
+    data_tests:
+      - unique_combinaison:
+          arguments:
+            columns: [zone, debut, fin, description]

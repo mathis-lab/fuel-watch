@@ -1,0 +1,45 @@
+# Fuel Watch : raw_fuel (open data tel que publié, écrit par `fuelwatch`) → staging (types,
+# unités, coordonnées normalisés) → marts (lus par la home). Deux rythmes :
+#   - tag `live` : après chaque instantané (10 min), `dbt build --select +tag:live` ;
+#   - le reste (historiques incrémentaux) : `dbt build` complet, une fois par jour.
+name: fuelwatch
+version: "0.1.0"
+config-version: 2
+profile: fuelwatch
+
+model-paths: ["models"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+target-path: target
+clean-targets: [target, dbt_packages]
+
+vars:
+  # Premier jour des historiques agrégés (prix_zone_jour) : tout l'open data.
+  historique_depuis: "2007-01-01"
+  # Historique par station (prix_station_jour, le plus volumineux) : 3 ans glissants.
+  historique_station_jours: 1095
+  # Un prix non mis à jour depuis plus longtemps n'est plus « en vigueur ».
+  jours_validite_prix: 7
+  # Premier jour à recalculer dans les marts incrémentaux, en plus des 3 derniers : posé par
+  # `fuelwatch quotidien` quand il a chargé un fichier ancien (année reprise après un échec).
+  recalcul_depuis: null
+  # Rayon du marché local d'une station.
+  rayon_marche_km: 10
+
+models:
+  fuelwatch:
+    staging:
+      +schema: staging
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  fuelwatch:
+    +schema: staging
+    jours_feries:
+      +column_types:
+        jour: date
+        nom: text
